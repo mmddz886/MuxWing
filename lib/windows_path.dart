@@ -1,4 +1,6 @@
 import 'dart:ffi';
+import 'dart:io';
+
 import 'package:ffi/ffi.dart';
 
 // Use kernel32 directly so the same file guards run in the Flutter test host
@@ -24,14 +26,26 @@ final _info = _kernel
     >('GetFileInformationByHandle');
 final _close = _kernel
     .lookupFunction<Int32 Function(IntPtr), int Function(int)>('CloseHandle');
-final _lastError = _kernel.lookupFunction<Uint32 Function(), int Function()>(
-  'GetLastError',
-);
+
+// A separate GetLastError FFI call can see an error changed by the Dart VM.
+// dart:io captures the native error in the same operation. Fail closed on
+// links, access errors, sharing violations or a file appearing during the check.
+bool _confirmedMissing(String path) {
+  if (FileSystemEntity.typeSync(path, followLinks: false) !=
+      FileSystemEntityType.notFound) {
+    return false;
+  }
+  try {
+    File(path).resolveSymbolicLinksSync();
+    return false;
+  } on FileSystemException catch (e) {
+    final code = e.osError?.errorCode;
+    return code == 2 || code == 3; // ERROR_FILE_NOT_FOUND / ERROR_PATH_NOT_FOUND
+  }
+}
 
 bool safeWindowsPath(String input) {
   if (!RegExp(r'^[a-zA-Z]:\\').hasMatch(input)) return false;
-  // Resolve the FFI symbol before the first failed CreateFileW call.
-  final lastError = _lastError;
   var path = input;
   final fields = calloc<Uint32>(13);
   try {
@@ -42,8 +56,7 @@ bool safeWindowsPath(String input) {
         // FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS.
         final handle = _open(name, 0x80, 7, 0, 3, 0x02200000, 0);
         if (handle == -1) {
-          final error = lastError();
-          if (error != 2 && error != 3) return false;
+          if (!_confirmedMissing(path)) return false;
         } else {
           try {
             if (_info(handle, fields) == 0) return false;
