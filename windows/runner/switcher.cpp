@@ -1,0 +1,225 @@
+#include "switcher.h"
+#include "compact_strip.h"
+#include "panel_motion.h"
+#include <utility>
+
+#include <flutter/standard_method_codec.h>
+#include <psapi.h>
+#include <shellapi.h>
+#include <tlhelp32.h>
+#include <wincrypt.h>
+#include <algorithm>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+#include "resource.h"
+
+using V = flutter::EncodableValue;
+using Map = flutter::EncodableMap;
+using Bytes = std::vector<uint8_t>;
+
+namespace {
+std::wstring Wide(const std::string& s) {
+  const int n = static_cast<int>(s.size());
+  int length = MultiByteToWideChar(CP_UTF8, 0, s.data(), n, nullptr, 0);
+  std::wstring out(length, L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, s.data(), n, out.data(), length);
+  return out;
+}
+
+struct Target { DWORD pid; HWND window; };
+
+BOOL CALLBACK Locate(HWND window, LPARAM param) {
+  auto target = reinterpret_cast<Target*>(param);
+  DWORD pid = 0;
+  GetWindowThreadProcessId(window, &pid);
+  if (pid == target->pid && IsWindowVisible(window) && !GetWindow(window, GW_OWNER)) {
+    target->window = window;
+    return FALSE;
+  }
+  return TRUE;
+}
+
+int64_t Footprint(DWORD root) {
+  std::multimap<DWORD, DWORD> children;
+  HANDLE list = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+  if (list != INVALID_HANDLE_VALUE) {
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    if (Process32FirstW(list, &entry)) {
+      do { children.emplace(entry.th32ParentProcessID, entry.th32ProcessID); }
+      while (Process32NextW(list, &entry));
+    }
+    CloseHandle(list);
+  }
+  int64_t total = 0;
+  std::set<DWORD> seen;
+  std::vector<DWORD> todo{root};
+  while (!todo.empty()) {
+    DWORD pid = todo.back();
+    todo.pop_back();
+    if (!seen.insert(pid).second) continue;
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, pid);
+    if (h) {
+      PROCESS_MEMORY_COUNTERS mem{};
+      if (GetProcessMemoryInfo(h, &mem, sizeof(mem))) total += static_cast<int64_t>(mem.WorkingSetSize);
+      CloseHandle(h);
+    }
+    auto pair = children.equal_range(pid);
+    for (auto i = pair.first; i != pair.second; ++i) todo.push_back(i->second);
+  }
+  return total;
+}
+
+// Chromium's process singleton uses a message-only window titled with the
+// user-data directory. Never close a PID on the strength of a stored number.
+Map Inspect(const Map& a) {
+  auto dir = Wide(std::get<std::string>(a.at(V("dir"))));
+  HWND lock = FindWindowExW(HWND_MESSAGE, nullptr, L"Chrome_MessageWindow", dir.c_str());
+  DWORD pid = 0;
+  if (lock) GetWindowThreadProcessId(lock, &pid);
+  if (!pid) {
+    // If Electron's singleton is unavailable, an open profile lock still
+    // blocks import, clearing or relaunch. Never guess which window to close.
+    for (const wchar_t* name : {L"\\lockfile", L"\\Local Storage\\leveldb\\LOCK"}) {
+      HANDLE file = CreateFileW((dir + name).c_str(), GENERIC_READ, 0, nullptr,
+                                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+      if (file != INVALID_HANDLE_VALUE) {
+        CloseHandle(file);
+      } else {
+        DWORD error = GetLastError();
+        if (error != ERROR_FILE_NOT_FOUND && error != ERROR_PATH_NOT_FOUND)
+          return {{V("occupied"), V(true)}};
+      }
+    }
+    const auto expected = static_cast<DWORD>(a.at(V("pid")).LongValue());
+    if (expected) {
+      HANDLE live = OpenProcess(SYNCHRONIZE, FALSE, expected);
+      if (live) {
+        const bool busy = WaitForSingleObject(live, 0) == WAIT_TIMEOUT;
+        CloseHandle(live);
+        if (busy) return {{V("occupied"), V(true)}};
+      } else if (GetLastError() == ERROR_ACCESS_DENIED) {
+        return {{V("occupied"), V(true)}};
+      }
+    }
+    return {};
+  }
+  HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
+  FILETIME start{}, end{}, kernel{}, user{};
+  wchar_t path[32768]{};
+  DWORD length = static_cast<DWORD>(std::size(path));
+  const bool ok = h && GetProcessTimes(h, &start, &end, &kernel, &user) &&
+      QueryFullProcessImageNameW(h, 0, path, &length) &&
+      wcsrchr(path, L'\\') != nullptr &&
+      (_wcsicmp(wcsrchr(path, L'\\') + 1, L"Codex.exe") == 0 ||
+       _wcsicmp(wcsrchr(path, L'\\') + 1, L"ChatGPT.exe") == 0);
+  if (h) CloseHandle(h);
+  if (!ok) return {{V("occupied"), V(true)}};
+  int64_t stamp = (static_cast<int64_t>(start.dwHighDateTime) << 32) | start.dwLowDateTime;
+  return {{V("pid"), V(static_cast<int64_t>(pid))}, {V("started"), V(stamp)},
+          {V("verified"), V(true)}, {V("bytes"), V(Footprint(pid))}};
+}
+}  // namespace
+
+bool TrayIcon(HWND hwnd, DWORD action) {
+  NOTIFYICONDATAW icon{};
+  icon.cbSize = sizeof(icon);
+  icon.hWnd = hwnd;
+  icon.uID = 1;
+  icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+  icon.uCallbackMessage = kTray;
+  icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  wcscpy_s(icon.szTip, L"MDCSwitcher");
+  return Shell_NotifyIconW(action, &icon) != FALSE;
+}
+
+void TrayClick(HWND hwnd, Channel* channel, LPARAM message) {
+  if (message == WM_RBUTTONUP) {
+    POINT point{};
+    GetCursorPos(&point);
+    HMENU menu = CreatePopupMenu();
+    AppendMenuW(menu, MF_STRING, 1, L"显示切换器");
+    AppendMenuW(menu, MF_STRING, 2, L"退出");
+    SetForegroundWindow(hwnd);
+    int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+                                point.x, point.y, 0, hwnd, nullptr);
+    DestroyMenu(menu);
+    if (choice == 2) {
+      ShowWindow(hwnd, SW_RESTORE);
+      SetForegroundWindow(hwnd);
+      channel->InvokeMethod("exit", nullptr);
+    }
+    if (choice != 1) return;
+  } else if (message != WM_LBUTTONUP) {
+    return;
+  }
+  ShowWindow(hwnd, SW_RESTORE);
+  SetForegroundWindow(hwnd);
+}
+
+void RegisterSwitcher(HWND hwnd, Channel* channel, PanelMotion* motion) {
+  TrayIcon(hwnd, NIM_ADD);
+  channel->SetMethodCallHandler([hwnd, motion](const flutter::MethodCall<V>& call,
+                                       std::unique_ptr<flutter::MethodResult<V>> reply) {
+    const auto& method = call.method_name();
+    const auto& args = std::get<Map>(*call.arguments());
+    if (method == "compactFront") {
+      DWORD foreground = 0;
+      GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
+      return reply->Success(V(static_cast<int64_t>(foreground)));
+    } else if (method == "compactStrip") {
+      if (args.count(V("pid"))) {
+        SetCompactStrip(static_cast<DWORD>(args.at(V("pid")).LongValue()),
+                        static_cast<int>(args.at(V("width")).LongValue()),
+                        std::get<Bytes>(args.at(V("pixels"))));
+      } else {
+        SetCompactStrip(0,0,{});
+      }
+    } else if (method == "panel") {
+      const auto flag = [&args](const char* key) {
+        const auto it = args.find(V(key));
+        return it != args.end() && std::get<bool>(it->second);
+      };
+      motion->Expand(flag("open"), flag("immediate"), flag("trace"), std::move(reply));
+      return;
+    } else if (method == "hide") {
+      ShowWindow(hwnd, SW_HIDE);
+    } else if (method == "exit") {
+      PostMessageW(hwnd, kExit, 0, 0);
+    } else if (method == "encrypt" || method == "decrypt") {
+      auto bytes = std::get<Bytes>(args.at(V("data")));
+      DATA_BLOB in{static_cast<DWORD>(bytes.size()), bytes.data()}, out{};
+      BOOL ok = method == "encrypt"
+        ? CryptProtectData(&in, L"ChatGPT Switcher", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)
+        : CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out);
+      SecureZeroMemory(bytes.data(), bytes.size());
+      if (!ok) return reply->Error("keys", "无法使用当前 Windows 账户访问密钥。");
+      reply->Success(V(Bytes(out.pbData, out.pbData + out.cbData)));
+      SecureZeroMemory(out.pbData, out.cbData);
+      LocalFree(out.pbData);
+      return;
+    } else if (method == "inspect") {
+      return reply->Success(V(Inspect(args)));
+    } else if (method == "focus" || method == "quit") {
+      auto now = Inspect(args);
+      if (!now.count(V("pid")) || now.at(V("pid")).LongValue() != args.at(V("pid")).LongValue() ||
+          now.at(V("started")).LongValue() != args.at(V("started")).LongValue()) {
+        return reply->Error("changed", "窗口状态发生变化，请重试。");
+      }
+      Target target{static_cast<DWORD>(now.at(V("pid")).LongValue()), nullptr};
+      EnumWindows(Locate, reinterpret_cast<LPARAM>(&target));
+      if (!target.window) return reply->Error("hidden", "请手动打开或退出该客户端。");
+      if (method == "focus") {
+        ShowWindowAsync(target.window, SW_RESTORE);
+        SetForegroundWindow(target.window);
+      } else {
+        PostMessageW(target.window, WM_CLOSE, 0, 0);
+      }
+    } else {
+      return reply->NotImplemented();
+    }
+    reply->Success();
+  });
+}

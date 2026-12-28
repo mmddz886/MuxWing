@@ -1,0 +1,412 @@
+// Standalone CLI sidecar. No Flutter engine, Python installation or global plugin.
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart';
+import 'compact_engine.dart';
+
+final env = Platform.environment;
+final sep = Platform.pathSeparator;
+const fields = [
+  'hook_event_name',
+  'kind',
+  'status',
+  'source',
+  'thread_id',
+  'session_id',
+  'turn_id',
+  'response_id',
+  'transcript_path',
+  'tool_use_id',
+];
+
+// Only a digest crosses the hook socket. Ignore JSON object key order, but
+// keep list order, types, tool names and working directories distinct.
+String? toolFingerprint(Packet input) {
+  if (input['tool_name'] is! String || !input.containsKey('tool_input')) {
+    return null;
+  }
+  Object? sorted(Object? value) {
+    if (value is List) return value.map(sorted).toList();
+    if (value is Packet) {
+      return {for (final k in value.keys.toList()..sort()) k: sorted(value[k])};
+    }
+    return value;
+  }
+
+  final data = [input['cwd'], input['tool_name'], sorted(input['tool_input'])];
+  return sha256.convert(utf8.encode(jsonEncode(data))).toString();
+}
+
+String hookCommand(String path) {
+  final args = [Platform.resolvedExecutable, '--switcher-hook', path];
+  if (Platform.isWindows) {
+    final quoted = args.map((a) => "'${a.replaceAll("'", "''")}'").join(' ');
+    final script = '& $quoted; exit \$LASTEXITCODE';
+    final encoded = base64Encode(
+      script.codeUnits.expand((n) => [n & 255, n >> 8]).toList(),
+    );
+    return 'powershell.exe -NoProfile -NonInteractive -EncodedCommand $encoded';
+  }
+  return args.map((a) => "'${a.replaceAll("'", "'\\''")}'").join(' ');
+}
+
+Future<void> hook(String path) async {
+  final info = readObject(File(path));
+  final Packet input = jsonDecode(await stdin.transform(utf8.decoder).join());
+  final socket = await Socket.connect(
+    InternetAddress.loopbackIPv4,
+    info['port'],
+    timeout: const Duration(seconds: 3),
+  );
+  try {
+    socket.add(
+      utf8.encode(
+        '${jsonEncode({'key': info['key'], if (input['hook_event_name'] == 'PreToolUse') 'fingerprint': toolFingerprint(input), for (final k in fields)
+          if (input.containsKey(k)) k: input[k]})}\n',
+      ),
+    );
+    await socket.flush();
+    final reply = await socket
+        .cast<List<int>>()
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .first
+        .timeout(const Duration(seconds: 40));
+    if (reply == 'duplicate' && input['hook_event_name'] == 'PreToolUse') {
+      stdout.writeln(
+        jsonEncode({
+          'hookSpecificOutput': {
+            'hookEventName': 'PreToolUse',
+            'permissionDecision': 'deny',
+            'permissionDecisionReason':
+                'This exact operation already succeeded before automatic compaction. Do not retry it. Use the checkpoint and summary to finish the original task.',
+          },
+        }),
+      );
+    } else {
+      if (reply != 'ok') throw const FormatException();
+      stdout.writeln('{}');
+    }
+  } finally {
+    socket.destroy();
+  }
+}
+
+Future<void> handle(Socket socket, String key, CompactEngine engine) async {
+  var verified = false;
+  try {
+    final line = await socket
+        .cast<List<int>>()
+        .transform(utf8.decoder)
+        .transform(const LineSplitter())
+        .first
+        .timeout(const Duration(seconds: 4));
+    final Packet data = jsonDecode(line);
+    if (data.remove('key') != key) return;
+    verified = true;
+    if (data['hook_event_name'] == 'PreToolUse') {
+      socket.writeln(engine.isReplay(data) ? 'duplicate' : 'ok');
+    } else {
+      final done = Completer<void>();
+      engine.hook(data, () {
+        if (!done.isCompleted) done.complete();
+      });
+      await done.future.timeout(const Duration(seconds: 39));
+      socket.writeln('ok');
+    }
+    await socket.flush();
+  } catch (_) {
+    if (verified) engine.disable();
+  } finally {
+    await socket.close();
+  }
+}
+
+bool wraps(List<String> args) {
+  final i = args.indexOf('app-server');
+  if (i < 0 ||
+      args.any(
+        [
+          'generate-json-schema',
+          'generate-ts',
+          '--print-startup-config',
+          'daemon',
+          'proxy',
+          '--version',
+          '--help',
+        ].contains,
+      )) {
+    return false;
+  }
+  for (var j = i + 1; j < args.length; j++) {
+    if (args[j] == '--listen' && args.elementAtOrNull(j + 1) != 'stdio://') {
+      return false;
+    }
+    if (args[j].startsWith('--listen=') && args[j] != '--listen=stdio://') {
+      return false;
+    }
+  }
+  return true;
+}
+
+Future<void> run(List<String> args) async {
+  final stock = env['SWITCHER_STOCK_CLI']!;
+  if (FileSystemEntity.identicalSync(stock, Platform.resolvedExecutable)) {
+    throw StateError('recursive CLI');
+  }
+  final childEnv =
+      {...env, 'CODEX_CLI_PATH': stock, 'CODEX_APP_RUNTIME_CLI_PATH': stock}
+        ..removeWhere(
+          (k, v) =>
+              k.startsWith('SWITCHER_COMPACT_') || k == 'SWITCHER_STOCK_CLI',
+        );
+  Future<void> direct() async {
+    final p = await Process.start(
+      stock,
+      args,
+      mode: ProcessStartMode.inheritStdio,
+      environment: childEnv,
+      includeParentEnvironment: false,
+    );
+    exit(await p.exitCode);
+  }
+
+  final home = env['CODEX_HOME'];
+  final run = env['SWITCHER_COMPACT_RUN'];
+  final limit = int.tryParse(env['SWITCHER_COMPACT_LIMIT'] ?? '') ?? 0;
+  if (!wraps(args) || home == null || run == null || limit < 2 || limit > 95) {
+    return direct();
+  }
+  final user = env[Platform.isWindows ? 'USERPROFILE' : 'HOME'];
+  if (user != null &&
+      Directory('$user$sep.codex').existsSync() &&
+      FileSystemEntity.identicalSync(home, '$user$sep.codex')) {
+    return direct();
+  }
+  final root = Directory('$home${sep}switcher-compact');
+  final status = File('${root.path}${sep}status.json');
+  File file(String t) => File('${root.path}$sep$t.json');
+  late ServerSocket listener;
+  late Directory ipc;
+  final key = nonce();
+  late String command;
+  try {
+    root.createSync(recursive: true);
+    if (FileSystemEntity.isLinkSync(root.path)) return direct();
+    ipc = Directory.systemTemp.createTempSync('switcher-compact-');
+    listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    final info = File('${ipc.path}${sep}channel.json');
+    atomicWrite(info, {'key': key, 'port': listener.port});
+    command = hookCommand(info.path);
+  } catch (_) {
+    return direct();
+  }
+  final resume = env['SWITCHER_COMPACT_RESUME'] == '1';
+  final options = [
+    ...args,
+    '-c',
+    'features.hooks=true',
+    // Preserve the provider ID (history), route and credentials. The literal
+    // name OpenAI selects remote compaction v2, which requires a special item.
+    '-c',
+    'model_providers.OpenAI.name="Switcher API"',
+    for (final event in CompactEngine.events(resume)) ...[
+      '-c',
+      'hooks.$event=[{hooks=[{type="command",command=${jsonEncode(command)},timeout=${event == 'PreModelRequest' ? 45 : 30}}]}]',
+    ],
+  ];
+  final p = await Process.start(
+    stock,
+    options,
+    environment: childEnv,
+    includeParentEnvironment: false,
+  );
+  final clock = Stopwatch()..start();
+  late CompactEngine engine;
+  bool stopped = false;
+  Timer? pending;
+  void publish() {
+    pending?.cancel();
+    pending = null;
+    try {
+      atomicWrite(status, {
+        'run': run,
+        'ready': engine.ready && !stopped,
+        'updated': DateTime.now().millisecondsSinceEpoch,
+        'threshold': limit,
+        'threads': {
+          for (final e in engine.counters.entries)
+            e.key: {
+              'count': e.value.count,
+              'compactions': e.value.total,
+              'phase': engine.plans.containsKey(e.key)
+                  ? 'compacting'
+                  : engine.errors.contains(e.key)
+                  ? 'error'
+                  : 'idle',
+            },
+        },
+      });
+    } on FileSystemException {
+      stderr.writeln('Cannot write compact status.');
+    }
+  }
+
+  void save(String tid, Counter c) {
+    c.updated = DateTime.now().millisecondsSinceEpoch;
+    try {
+      atomicWrite(file(tid), c.data);
+    } on FileSystemException {
+      stderr.writeln('Cannot persist compact counter.');
+    }
+  }
+
+  void restore(String tid, String path) {
+    final c = engine.get(tid);
+    if (c.restored) return;
+    c.restored = true;
+    final source = File(path);
+    try {
+      if (!path.endsWith('$tid.jsonl') ||
+          !source.resolveSymbolicLinksSync().startsWith(
+            '${Directory(home).resolveSymbolicLinksSync()}${sep}sessions$sep',
+          ) ||
+          source.lastModifiedSync().millisecondsSinceEpoch <= c.updated) {
+        return;
+      }
+    } on FileSystemException {
+      return;
+    }
+    // Read historical metadata incrementally. A late scan cannot overwrite live counts.
+    final stamp = c.updated;
+    unawaited(() async {
+      final history = Counter({});
+      bool known = false;
+      try {
+        await for (final line
+            in source
+                .openRead()
+                .transform(utf8.decoder)
+                .transform(const LineSplitter())) {
+          if (c.updated != stamp || stopped) return;
+          try {
+            final row = jsonDecode(line);
+            if (row['type'] == 'compacted') {
+              history.reset('history-${history.total}');
+              known = true;
+            } else if (row['type'] == 'token_usage_record' &&
+                history.add(row['payload']?['response_id'])) {
+              known = true;
+            }
+          } catch (_) {}
+        }
+        if (!known ||
+            c.updated != stamp ||
+            stopped ||
+            history.total < c.total ||
+            (history.total == c.total && history.count < c.count)) {
+          return;
+        }
+        c.count = history.count;
+        c.total = history.total;
+        c.seen
+          ..clear()
+          ..addAll(history.seen);
+        save(tid, c);
+        publish();
+      } catch (_) {}
+    }());
+  }
+
+  void write(IOSink sink, Packet msg) =>
+      sink.add(utf8.encode('${jsonEncode(msg)}\n'));
+  engine = CompactEngine(
+    server: (m) => write(p.stdin, m),
+    client: (m) => write(stdout, m),
+    command: command,
+    threshold: limit,
+    resume: resume,
+    clock: () => clock.elapsedMilliseconds,
+    load: (t) => Counter(readObject(file(t))),
+    save: save,
+    restore: restore,
+    changed: () {
+      pending ??= Timer(const Duration(milliseconds: 60), publish);
+    },
+  );
+  publish();
+  final heartbeat = Timer.periodic(
+    const Duration(seconds: 2),
+    (_) => publish(),
+  );
+  final timeout = Timer.periodic(
+    const Duration(milliseconds: 250),
+    (_) => engine.tick(),
+  );
+  listener.listen((s) => handle(s, key, engine));
+  void feed(String line, bool fromClient) {
+    final sink = fromClient ? p.stdin : stdout;
+    try {
+      final packet = jsonDecode(line);
+      if (packet is Packet) {
+        if (fromClient) {
+          engine.fromClient(packet);
+        } else {
+          engine.fromServer(packet);
+        }
+        return;
+      }
+    } catch (_) {
+      // Do not replay a turn after a protocol failure.
+      engine.disable();
+      if (!fromClient || line.contains('"turn/start"')) return;
+    }
+    sink.add(utf8.encode('$line\n'));
+  }
+
+  final incoming = stdin
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .listen(
+        (l) => feed(l, true),
+        onDone: () {
+          p.stdin.close();
+          Timer(const Duration(seconds: 5), () {
+            if (!stopped) p.kill();
+          });
+        },
+      );
+  final err = p.stderr.forEach(stderr.add);
+  p.stdin.done.catchError((Object _) {});
+  await p.stdout
+      .transform(utf8.decoder)
+      .transform(const LineSplitter())
+      .forEach((l) => feed(l, false));
+  final code = await p.exitCode;
+  stopped = true;
+  heartbeat.cancel();
+  timeout.cancel();
+  publish();
+  unawaited(incoming.cancel());
+  await listener.close();
+  try {
+    ipc.deleteSync(recursive: true);
+  } catch (_) {}
+  await err;
+  await stdout.flush();
+  exit(code);
+}
+
+Future<void> main(List<String> args) async {
+  try {
+    if (args.length == 2 && args.first == '--switcher-hook') {
+      await hook(args.last);
+      return;
+    }
+    await run(args);
+  } catch (_) {
+    stderr.writeln('Switcher compact helper failed.');
+    exitCode = 1;
+  }
+}
