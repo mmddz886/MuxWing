@@ -13,8 +13,8 @@ final class ChatBridge: @unchecked Sendable {
             completionHandler(nil)
         }
     }
-    private let pinnedModel: String?
     private let responses: Bool
+    private let allowed: [String]?
     private let baseURL: URL
     private let apiKey: String
     private let token: String
@@ -137,8 +137,8 @@ final class ChatBridge: @unchecked Sendable {
             }
         }
     }
-    init(baseURL: URL, apiKey: String, token: String, pinnedModel: String? = nil, responses: Bool = false) {
-        self.pinnedModel = pinnedModel
+    init(baseURL: URL, apiKey: String, token: String, responses: Bool = false, allowed: [String]? = nil) {
+        self.allowed = allowed
         self.responses = responses
         self.baseURL = baseURL
         self.apiKey = apiKey
@@ -304,15 +304,19 @@ final class ChatBridge: @unchecked Sendable {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         let codec = ChatCodec()
         let models = peer.route == "models"
+        if models, let allowed {
+            let rows = allowed.map { ["id": $0, "object": "model"] }
+            guard let data = try? JSONSerialization.data(withJSONObject: ["object": "list", "data": rows] as [String: Any])
+            else { return fail(peer, 500, "无法读取已选模型。") }
+            return send(peer, 200, "application/json", data)
+        }
         if !models {
             do {
-                var body = peer.bytes[peer.offset...]
-                if let pinnedModel {
-                    guard var input = try JSONSerialization.jsonObject(with: body) as? [String: Any] else {
-                        throw URLError(.cannotParseResponse)
-                    }
-                    input["model"] = pinnedModel
-                    body = try JSONSerialization.data(withJSONObject: input, options: .withoutEscapingSlashes)
+                let body = peer.bytes[peer.offset...]
+                if let allowed {
+                    guard let object = try JSONSerialization.jsonObject(with: body) as? [String: Any],
+                          let id = object["model"] as? String, allowed.contains(id)
+                    else { return fail(peer, 400, "请先勾选此模型。") }
                 }
                 request.httpBody = try responses ? body : codec.encodeRequest(body)
                 request.httpMethod = "POST"

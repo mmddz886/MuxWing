@@ -1,7 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:md_codex_switcher/main.dart';
-import 'package:md_codex_switcher/model.dart';
+import 'package:muxwing/main.dart';
+import 'package:muxwing/model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 

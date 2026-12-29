@@ -28,7 +28,8 @@ class WindowsHost {
   final String root;
   final entries = <String, Profile>{};
   final bridges = <String, LocalBridge>{};
-  final plans = <HistoryPlan>[];
+  List<HistoryPlan> _plans = [];
+  ({String token, Map<String, HistoryPlan> plans})? _deletion;
   bool loaded = false;
   WindowsHost(this.args, {Backend? platform, String? directory})
     : native = platform ?? ((m, a) => channel.invokeMethod(m, a)),
@@ -43,6 +44,7 @@ class WindowsHost {
   File get registry => File(path.join(root, 'profiles.json'));
   File get keys => File(path.join(root, 'keys.dat'));
   String folder(String id) {
+    if (id == sharedWindow) return path.join(root, 'MuxWingShared');
     if (!entries.containsKey(id) || !uuidPattern.hasMatch(id)) throw '未知配置。';
     return path.join(root, 'Windows', id);
   }
@@ -161,12 +163,19 @@ class WindowsHost {
           'home': home(id),
         },
         'stale':
-            p == null ||
-            p.revision != rec['revision'] ||
-            p.bridge && !bridges.containsKey(id),
+            id != sharedWindow &&
+            (p == null ||
+                p.revision != rec['revision'] ||
+                p.bridge && !bridges.containsKey(id)),
       } else
         'occupied': live['pid'] != null || live['occupied'] == true,
     };
+  }
+
+  Profile apiTarget(String id) {
+    final profile = entries[id];
+    if (profile == null || !uuidPattern.hasMatch(id)) throw '请选择有效的 API 配置。';
+    return profile;
   }
 
   Future<void> idle(String id) async {
@@ -225,32 +234,70 @@ foreach ($file in $paths) {
     return exe;
   }
 
+  String stockCli(String exe) {
+    final resources = path.join(path.dirname(exe), 'resources');
+    return [
+          path.join(resources, 'codex-cli', 'bin', 'codex.exe'),
+          path.join(resources, 'codex.exe'),
+          path.join(resources, 'codex-cli', 'codex.exe'),
+        ].where((f) => File(f).existsSync()).firstOrNull ??
+        (throw '找不到内置 Codex CLI，请更新客户端。');
+  }
+
   Future<void> launch(String id, Json args) async {
     final s = await state(id);
     if ((s['pid'] ?? 0) != args['pid'] || s['occupied'] == true) {
       throw '客户端状态已变化或目录已被占用，请重试。';
     }
-    final p = id == official ? null : entries[args['active']]!;
+    final shared = id == sharedWindow;
+    final p = shared
+        ? Profile(
+            id: id,
+            revision: args['run'] ?? '',
+            name: 'MuxWing',
+            url: 'http://127.0.0.1:${args['port']}/v1',
+            compact: const CompactOptions(),
+          )
+        : id == official
+        ? null
+        : entries[args['active']]!;
     if (s['pid'] != null &&
         (p == null || p.id == s['active'] && s['stale'] != true)) {
       await native('focus', {...s, 'dir': data(id)});
       return;
     }
+    if (shared &&
+        (args['port'] is! int ||
+            args['token'] is! String ||
+            !uuidPattern.hasMatch(p!.revision))) {
+      throw '聚合订阅启动参数无效。';
+    }
+    if (!shared &&
+        p != null &&
+        (p.revision != args['revision'] ||
+            args['catalog'] is! String ||
+            args['selectedModel'] is! String)) {
+      throw '配置已变化，请重新打开以获取模型。';
+    }
     final exe = await executable();
     final overrides = <String, String>{};
-    final options = p?.compact;
+    final options = shared
+        ? p!.compact
+        : p == null || args['disableCompact'] == true
+        ? null
+        : args['compact'] == null
+        ? p.compact
+        : CompactOptions.from(args['compact']);
+    if (options != null && (options.threshold < 2 || options.threshold > 95)) {
+      throw '压缩阈值应为 2 到 95。';
+    }
     if (options != null) {
-      final resources = path.join(path.dirname(exe), 'resources');
+      final stock = stockCli(exe);
       final helper = path.join(
         path.dirname(Platform.resolvedExecutable),
         'SwitcherCompact.exe',
       );
-      final stock = [
-        path.join(resources, 'codex-cli', 'bin', 'codex.exe'),
-        path.join(resources, 'codex.exe'),
-        path.join(resources, 'codex-cli', 'codex.exe'),
-      ].where((f) => File(f).existsSync()).firstOrNull;
-      if (stock == null || !File(helper).existsSync()) {
+      if (!File(helper).existsSync()) {
         throw '找不到自动压缩组件或内置 Codex CLI。请更新切换器，或关闭该配置的自动压缩。';
       }
       checkPath(home(id));
@@ -258,12 +305,16 @@ foreach ($file in $paths) {
         'CODEX_CLI_PATH': helper,
         'CODEX_APP_RUNTIME_CLI_PATH': helper,
         'SWITCHER_STOCK_CLI': stock,
-        'SWITCHER_COMPACT_RUN': uuid(),
+        'SWITCHER_COMPACT_RUN': shared ? p!.revision : uuid(),
+        if (shared) ...{
+          'MUXWING_TOKEN': args['token'],
+          'MUXWING_PORT': args['port'].toString(),
+        },
         'SWITCHER_COMPACT_LIMIT': options.threshold.toString(),
         'SWITCHER_COMPACT_RESUME': options.resume ? '1' : '0',
       });
     }
-    var key = p == null ? '' : await resolve(p, '');
+    var key = shared || p == null ? '' : await resolve(p, '');
     if (s['pid'] != null) await stop(id, s);
     await idle(id);
     final dir = data(id), work = home(id);
@@ -274,18 +325,49 @@ foreach ($file in $paths) {
         checkPath(dir);
         Directory(work).createSync(recursive: true);
         Directory(dir).createSync(recursive: true);
+        final runtime = args['useV1'] == true && Uri.parse(p.url).path.isEmpty
+            ? Profile.from({...p.toJson(), 'endpoint': '${p.url}/v1'})
+            : p;
         if (p.bridge) {
-          bridge = await LocalBridge.start(p, key);
+          final rows = jsonDecode(args['catalog'])['models'] as List;
+          final allowed = rows.map((row) => row['slug'] as String).toSet();
+          bridge = await LocalBridge.start(runtime, key, allowed: allowed);
           key = bridge.token;
         }
         final config = File(path.join(work, 'config.toml'));
         checkPath(config.path);
-        final existing = config.existsSync() ? config.readAsStringSync() : '';
-        final text = renderConfig(p, bridge?.url ?? p.url, existing);
-        if (existing.isNotEmpty && existing != text) {
-          atomic(File(path.join(folder(id), 'previous-config.toml')), existing);
+        if (shared) {
+          if (!config.existsSync()) {
+            atomic(config, '''cli_auth_credentials_store = "file"
+model_provider = "muxwing_offline"
+[model_providers.muxwing_offline]
+name = "MuxWing offline"
+base_url = "http://127.0.0.1:1/v1"
+wire_api = "responses"
+requires_openai_auth = false
+supports_websockets = false
+''');
+          }
+        } else {
+          final existing = config.existsSync() ? config.readAsStringSync() : '';
+          final catalog = File(path.join(work, 'switcher-models.json'));
+          checkPath(catalog.path);
+          final text = renderConfig(
+            runtime,
+            bridge?.url ?? runtime.url,
+            existing,
+            model: args['selectedModel'],
+            catalogPath: catalog.path,
+          );
+          atomic(catalog, args['catalog'] as String);
+          if (existing.isNotEmpty && existing != text) {
+            atomic(
+              File(path.join(folder(id), 'previous-config.toml')),
+              existing,
+            );
+          }
+          atomic(config, text);
         }
-        atomic(config, text);
       }
       final process = await Process.start(
         exe,
@@ -333,13 +415,7 @@ foreach ($file in $paths) {
 
   Future<dynamic> call(String method, Json a) async {
     final id = a['id'] as String? ?? '';
-    if ([
-      'panel',
-      'hide',
-      'exit',
-      'compactFront',
-      'compactStrip',
-    ].contains(method)) {
+    if (['panel', 'hide', 'reveal', 'exit'].contains(method)) {
       return native(method, a);
     }
     if (method == 'officialIcon' || method == 'symbol') return null;
@@ -360,6 +436,7 @@ foreach ($file in $paths) {
       loaded = true;
       final icon = args.indexOf('--icon');
       return {
+        'compressionRoot': root,
         'profiles': entries.values.map((p) => p.toJson()).toList(),
         'preview': args.contains('--preview'),
         'traceMotion':
@@ -380,6 +457,15 @@ foreach ($file in $paths) {
       }
     }
     switch (method) {
+      case 'desktopAvailable':
+        try {
+          await executable();
+          return true;
+        } catch (_) {
+          return false;
+        }
+      case 'catalogCli':
+        return stockCli(await executable());
       case 'turns':
         final file = path.join(home(id), 'thread_history_1.sqlite');
         checkPath(file);
@@ -398,19 +484,75 @@ foreach ($file in $paths) {
         }
       case 'poll':
         return {
-          for (final key in [official, ...entries.keys]) key: await state(key),
+          for (final key in [official, sharedWindow, ...entries.keys])
+            key: await state(key),
         };
       case 'resolve':
         return resolve(Profile.from(a['profile']).checked(), a['key'] ?? '');
       case 'save':
         final p = Profile.from(a['profile']).checked();
         await save(p, p.id, a['key']);
+      case 'previewDelete':
+        _deletion = null;
+        final ids = a.containsKey('ids') ? List<String>.from(a['ids']) : [id];
+        if (ids.isEmpty ||
+            ids.toSet().length != ids.length ||
+            !ids.every(entries.containsKey)) {
+          throw '配置已变化。';
+        }
+        final token = uuid();
+        final plans = <String, HistoryPlan>{};
+        _deletion = (token: token, plans: {});
+        var count = 0;
+        for (final target in ids) {
+          await idle(target);
+          final plan = HistoryPlan.preview(target, home(target));
+          plans[target] = plan;
+          count += plan.count;
+        }
+        if (_deletion?.token != token) throw '请重新核对聊天记录。';
+        _deletion = (token: token, plans: plans);
+        return {'token': token, 'count': count};
       case 'delete':
+        final approved = _deletion;
+        final plan = approved?.plans.remove(id);
+        if (plan == null ||
+            approved!.plans.isEmpty ||
+            approved.token != a['chatToken']) {
+          _deletion = null;
+        }
+        if (!entries.containsKey(id)) throw '配置已变化。';
         await idle(id);
         for (final key in entries.keys) {
           if ((await state(key))['active'] == id) throw '请先退出使用该配置的客户端。';
         }
-        await save(null, id, '');
+        String? backup;
+        if (a.containsKey('chatToken')) {
+          if (approved == null ||
+              approved.token != a['chatToken'] ||
+              plan == null ||
+              plan.id != id ||
+              plan.home != home(id)) {
+            throw '请重新核对该配置的聊天记录。';
+          }
+          backup = await plan.clear(() => idle(id));
+        }
+        try {
+          await save(null, id, '');
+        } catch (e) {
+          if (backup == null) rethrow;
+          final reason = entries.containsKey(id) ? '配置删除失败' : '本地密钥清理失败';
+          throw '已清理聊天记录，但$reason。恢复目录 $backup';
+        }
+        return backup;
+      case 'shared':
+        if (a['quit'] == true) {
+          final s = await state(sharedWindow);
+          if (s['pid'] == null || s['pid'] != a['pid']) throw '聚合订阅状态已变化，请重试。';
+          await stop(sharedWindow, s);
+        } else {
+          await launch(sharedWindow, a);
+        }
       case 'launch':
         await launch(id, a);
       case 'quit':
@@ -418,24 +560,33 @@ foreach ($file in $paths) {
         if (s['pid'] != a['pid']) throw '客户端已变化。';
         await stop(id, s);
       case 'import':
-        if (id == official) throw '请选择 API 窗口。';
+        apiTarget(id);
         await idle(id);
         return importSessions(home(a['from']), home(id), () => idle(id));
       case 'preview':
-        plans.clear();
-        for (final key in a['ids']) {
-          await idle(key);
-          plans.add(HistoryPlan.preview(key, home(key)));
+        _plans = [];
+        final targets = List<String>.from(
+          a['ids'],
+        ).toSet().map(apiTarget).toList();
+        final pending = <HistoryPlan>[];
+        for (final p in targets) {
+          await idle(p.id);
+          pending.add(HistoryPlan.preview(p.id, home(p.id)));
         }
-        return plans
-            .map((p) => '${entries[p.id]?.name ?? "官方订阅"} · ${p.count} 条会话')
+        _plans = pending;
+        return pending
+            .map((p) => '${apiTarget(p.id).name} · ${p.count} 条会话')
             .join('\n');
       case 'clear':
-        final approved = plans.toList();
-        plans.clear();
+        final approved = _plans;
+        _plans = [];
+        for (final plan in approved) {
+          apiTarget(plan.id);
+          if (plan.home != home(plan.id)) throw '窗口目录已变化，请重新核对聊天记录。';
+        }
         final report = <String>[];
         for (final plan in approved) {
-          final name = entries[plan.id]?.name ?? '官方订阅';
+          final name = apiTarget(plan.id).name;
           try {
             final folder = await plan.clear(() => idle(plan.id));
             report.add(
@@ -452,7 +603,13 @@ foreach ($file in $paths) {
   }
 }
 
-String renderConfig(Profile p, String url, String existing) {
+String renderConfig(
+  Profile p,
+  String url,
+  String existing, {
+  required String model,
+  required String catalogPath,
+}) {
   if (p.bridge
       ? !RegExp(r'^http://127\.0\.0\.1:\d+/v1$').hasMatch(url)
       : url != p.checked().url) {
@@ -481,7 +638,8 @@ String renderConfig(Profile p, String url, String existing) {
   return [
     '# ChatGPT Switcher',
     'model_provider = "OpenAI"',
-    'model = "${p.effective}"',
+    'model = ${jsonEncode(model)}',
+    'model_catalog_json = ${jsonEncode(catalogPath)}',
     ...header,
     '',
     '[model_providers.OpenAI]',

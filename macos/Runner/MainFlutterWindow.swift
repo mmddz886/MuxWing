@@ -5,6 +5,7 @@ enum PaneSize {
   static let list: CGFloat = 516
   static let panel: CGFloat = 397
   static let fullWidth = list + panel
+  static let titleBar: CGFloat = 28
 }
 
 class MainFlutterWindow: NSWindow {
@@ -16,6 +17,13 @@ class MainFlutterWindow: NSWindow {
   private var pending: CheckedContinuation<Void, Never>?
   override func awakeFromNib() {
     let controller = FlutterViewController()
+    // FlutterView has its own black backing color, independent of NSWindow.
+    // Match the drawer surface while the first expanded frame is in flight.
+    controller.backgroundColor = NSColor(name: nil) { appearance in
+      appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        ? NSColor(srgbRed: 37.0 / 255, green: 38.0 / 255, blue: 42.0 / 255, alpha: 1)
+        : .white
+    }
     let container = NSViewController()
     let clip = NSView(frame: contentView!.bounds)
     clip.clipsToBounds = true
@@ -35,7 +43,7 @@ class MainFlutterWindow: NSWindow {
     // Keep the backing surface stationary while AppKit reveals the second pane.
     let stage = controller.view
     stage.autoresizingMask = []
-    stage.frame = NSRect(x: 0, y: 0, width: PaneSize.fullWidth, height: clip.bounds.height - 28)
+    stage.frame = NSRect(x: 0, y: 0, width: PaneSize.fullWidth, height: clip.bounds.height - PaneSize.titleBar)
     clip.addSubview(stage)
     RegisterGeneratedPlugins(registry: controller)
     motion = PanelMotion(self, stage: stage) { [weak self] _ in
@@ -63,7 +71,7 @@ class MainFlutterWindow: NSWindow {
     }
     tray = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     tray.button?.image = MenuBarIcon.image()
-    tray.button?.toolTip = "MDCSwitcher"
+    tray.button?.toolTip = "MuxWing"
     tray.button?.target = self
     tray.button?.action = #selector(reveal)
     port = IconArgument.receive { [weak self] icon in

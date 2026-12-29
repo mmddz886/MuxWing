@@ -5,7 +5,7 @@ import SQLite3
 
 struct RuntimeConfig {
     static let variable = "SWITCHER_PROVIDER_API_KEY"
-    static func render(_ profile: Profile, base: URL, existing: String) throws -> String {
+    static func render(_ profile: Profile, base: URL, existing: String, catalogPath: String) throws -> String {
         let p = try profile.validated()
         let url = try Profile.normalizedEndpoint(base.absoluteString)
         guard
@@ -37,21 +37,30 @@ struct RuntimeConfig {
             }
         }
         let settings =
-            ["# ChatGPT Switcher", "model_provider = \"OpenAI\"", "model = \"\(p.effectiveModel)\""] + header
+            ["# ChatGPT Switcher", "model_provider = \"OpenAI\"", "model = \"\(p.effectiveModel)\"",
+             try catalogSetting(catalogPath)] + header
         let providerLines = [
             provider, "name = \"OpenAI\"", "base_url = \"\(url)\"", "wire_api = \"responses\"",
             "requires_openai_auth = false", "env_key = \"\(variable)\"", "supports_websockets = false",
         ]
         return (settings + [""] + extras + [""] + providerLines + [""]).joined(separator: "\n")
     }
-    static func apply(_ p: Profile, base: URL, to layout: Layout) throws {
+    static func catalogSetting(_ path: String) throws -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.withoutEscapingSlashes]
+        let literal = String(decoding: try encoder.encode(path), as: UTF8.self)
+        return "model_catalog_json = " + literal
+    }
+    static func apply(_ p: Profile, base: URL, to layout: Layout, catalog: Data) throws {
         try layout.prepare()
+        let file = layout.home.appendingPathComponent("switcher-models.json")
+        try Layout.write(catalog, to: file)
         let old =
             FileManager.default.fileExists(atPath: layout.config.path)
             ? try String(contentsOf: layout.config, encoding: .utf8) : ""
         if layout.xingchiUser != nil {
             let original = try XingchiConfig(old)
-            let next = try original.updated(profile: p, base: base)
+            let next = try original.updated(profile: p, base: base, catalogPath: file.path)
             guard next != old else { return }
             let backup = layout.root.appendingPathComponent("original-xingchi.toml")
             if !FileManager.default.fileExists(atPath: backup.path) {
@@ -60,7 +69,7 @@ struct RuntimeConfig {
             try Layout.write(Data(next.utf8), to: layout.config)
             return
         }
-        let text = try render(p, base: base, existing: old)
+        let text = try render(p, base: base, existing: old, catalogPath: file.path)
         if !old.isEmpty && old != text {
             try Layout.write(Data(old.utf8), to: layout.root.appendingPathComponent("previous-config.toml"))
         }
@@ -227,18 +236,24 @@ struct LastEndpoint: Codable {
         guard Self.exited(app, pid: rec.pid) else { throw Failure("客户端仍在运行。请检查未完成的任务或退出确认窗口。") }
         try await Task.sleep(nanoseconds: 350_000_000)
     }
-    func switchTo(_ p: Profile, owner: Profile, key: String, allowedToClose: LaunchRecord?) async throws {
+    static func stockCLI(in installed: URL) throws -> URL {
+        let resources = installed.appendingPathComponent("Contents/Resources")
+        guard let stock = ["codex-cli/CodexCLI.app/Contents/MacOS/codex", "codex-cli/bin/codex", "codex"]
+            .map({ resources.appendingPathComponent($0) }).first(where: { FileManager.default.isExecutableFile(atPath: $0.path) })
+        else { throw Failure("找不到内置 Codex CLI，请更新客户端。") }
+        return stock
+    }
+    func switchTo(_ p: Profile, owner: Profile, key: String, catalog: Data, allowedToClose: LaunchRecord?,
+                  shared: (port: Int, token: String, run: String)? = nil, useV1: Bool = false) async throws {
         let installed = try Self.desktopApp()
-        let compactRun = p.compact.map { _ in UUID().uuidString }
+        let compactRun = shared?.run ?? p.compact.map { _ in UUID().uuidString }
         var overrides = [String:String]()
         if let options = p.compact, let compactRun {
             let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/SwitcherCompact")
-            let resources = installed.appendingPathComponent("Contents/Resources")
+            let stock = try Self.stockCLI(in: installed)
             let fm = FileManager.default
             guard layout.home.standardizedFileURL.path != fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex").standardizedFileURL.path,
-                fm.isExecutableFile(atPath: helper.path),
-                let stock = ["codex-cli/CodexCLI.app/Contents/MacOS/codex", "codex-cli/bin/codex", "codex"]
-                    .map({ resources.appendingPathComponent($0) }).first(where: {fm.isExecutableFile(atPath:$0.path)})
+                fm.isExecutableFile(atPath: helper.path)
             else { throw Failure("找不到自动压缩组件或内置 Codex CLI。请更新切换器，或关闭该配置的自动压缩。") }
             overrides = [
                 "CODEX_CLI_PATH": helper.path, "CODEX_APP_RUNTIME_CLI_PATH": helper.path,
@@ -247,18 +262,29 @@ struct LastEndpoint: Codable {
                 "SWITCHER_COMPACT_LIMIT":String(options.threshold), "SWITCHER_COMPACT_RESUME":options.resume ? "1":"0"
             ]
         }
+        if let shared {
+            overrides["MUXWING_PORT"] = String(shared.port)
+            overrides["MUXWING_TOKEN"] = shared.token
+        }
         guard !pending, !hasUntrackedClient() else { throw Failure("已有其他客户端占用切换器目录，请先手动退出那个客户端。") }
         pending = true
         defer { pending = false }
         guard let base = URL(string: p.endpoint) else { throw Failure("端点无效。") }
         var sendKey = key
-        var target = base
+        let upstream = useV1 && base.path.isEmpty ? base.appendingPathComponent("v1") : base
+        var target = upstream
         var newBridge: ChatBridge?
         if p.needsBridge {
             sendKey = UUID().uuidString + UUID().uuidString
+            struct Catalog: Decodable {
+                struct Model: Decodable { let slug: String }
+                let models: [Model]
+            }
+            let allowed = try JSONDecoder().decode(Catalog.self, from: catalog).models.map(\.slug)
+            guard allowed.contains(p.model) else { throw Failure("请先选择要使用的模型。") }
             let b = ChatBridge(
-                baseURL: base, apiKey: key, token: sendKey, pinnedModel: p.model.isEmpty ? nil : p.model,
-                responses: p.responses)
+                baseURL: upstream, apiKey: key, token: sendKey,
+                responses: p.responses, allowed: allowed)
             target = try b.start()
             newBridge = b
         }
@@ -276,7 +302,27 @@ struct LastEndpoint: Codable {
         bridge = nil
         bridgePID = nil
         guard !hasUntrackedClient() else { throw Failure("旧客户端尚未退出，请稍后再试。") }
-        try RuntimeConfig.apply(p, base: target, to: layout)
+        if shared != nil {
+            try layout.prepare()
+            // Offline default if a future desktop build bypasses our helper.
+            let offline = """
+            cli_auth_credentials_store = "file"
+            model_provider = "muxwing_offline"
+            [model_providers.muxwing_offline]
+            name = "MuxWing offline"
+            base_url = "http://127.0.0.1:1/v1"
+            wire_api = "responses"
+            requires_openai_auth = false
+            supports_websockets = false
+            """
+            if !FileManager.default.fileExists(atPath: layout.config.path) {
+                try Layout.write(Data(offline.utf8), to: layout.config)
+            }
+        } else {
+            var runtimeProfile = p
+            runtimeProfile.endpoint = upstream.absoluteString
+            try RuntimeConfig.apply(runtimeProfile, base: target, to: layout, catalog: catalog)
+        }
         let existing = Set(
             NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).map(\.processIdentifier))
         let config = NSWorkspace.OpenConfiguration()
@@ -287,11 +333,12 @@ struct LastEndpoint: Codable {
         config.environment = RuntimeConfig.environment(layout: layout, value: sendKey).merging(overrides) { _, new in new }
         let app = try await open(client, config)
         opened = true
-        try await Task.sleep(nanoseconds: 1_350_000_000)
+        // Check the actual Electron lock immediately, including on a warm launch.
         let pid = app.processIdentifier
-        for _ in 0..<80 {
+        let deadline = ProcessInfo.processInfo.systemUptime + 9.35
+        while ProcessInfo.processInfo.systemUptime < deadline {
             if lockOwner == pid || Self.exited(app, pid: pid) { break }
-            try await Task.sleep(nanoseconds: 100_000_000)
+            try await Task.sleep(nanoseconds: 50_000_000)
         }
         guard !Self.exited(app, pid: pid), lockOwner == pid, let date = app.launchDate,
             app.bundleIdentifier == Self.bundleID, !existing.contains(pid)

@@ -1,4 +1,4 @@
-// From md_codex_switcher on macOS, compile with the non-UI core files.
+// From muxwing on macOS, compile with the non-UI core files.
 // swiftc -parse-as-library $(find macos/Runner/Core -name '*.swift' ! -name PanelMotion.swift) test/dock_icon_check.swift -o /tmp/DockCheck
 // /tmp/DockCheck
 import AppKit
@@ -50,6 +50,20 @@ import AppKit
     var owner = Profile(name: "星驰")
     let plain = await client.prepare(source, owner: owner)
     precondition(plain == source)
+    // A shared window has no profile icon. Prefer the Codex artwork inside
+    // the client, even when the bundle declares a different default icon.
+    let resources = source.appendingPathComponent("Contents/Resources")
+    try fm.createDirectory(at: resources, withIntermediateDirectories: true)
+    let artwork = resources.appendingPathComponent("icon-codex-light.png")
+    try fm.copyItem(at: URL(fileURLWithPath: "assets/switcher.png"), to: artwork)
+    let shared = await client.prepare(source, owner: Profile(name: "MuxWing"))
+    guard shared != source else {
+      print("FAIL: shared window ignored the client's Codex artwork")
+      exit(1)
+    }
+    let sharedIcon = pixels(NSWorkspace.shared.icon(forFile: shared.path))
+    precondition(sharedIcon != original)
+    client.discard(shared.deletingLastPathComponent())
     let record = LaunchRecord(
       pid: 1, timestamp: 0, profile: provider.id, revision: provider.revision, responses: true,
       endpoint: provider.endpoint, name: provider.name)
@@ -80,7 +94,7 @@ import AppKit
       "expected \(first.path), got \(String(describing: a.bundleURL?.path))")
     let x = pixels(a.icon)
     let y = pixels(b.icon)
-    precondition(x != y && x != original && y != original)
+    precondition(x != y && x != original && y != original && x != sharedIcon && y != sharedIcon)
     precondition(x == pixels(NSWorkspace.shared.icon(forFile: first.path)))
     precondition(y == pixels(NSWorkspace.shared.icon(forFile: second.path)))
     precondition(original == pixels(NSWorkspace.shared.icon(forFile: source.path)))

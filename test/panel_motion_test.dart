@@ -1,13 +1,66 @@
 import 'dart:async';
 import 'dart:io';
-import 'package:md_codex_switcher/windows.dart';
-import 'package:md_codex_switcher/main.dart';
-import 'package:md_codex_switcher/model.dart';
+import 'package:flutter/rendering.dart';
+import 'package:muxwing/windows.dart';
+import 'package:muxwing/main.dart';
+import 'package:muxwing/model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  for (final brightness in Brightness.values) {
+    testWidgets('首次展开前右侧已绘制面板底色，收起后保持底色 $brightness', (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(913, 584);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final dispatcher = tester.binding.platformDispatcher;
+      dispatcher.platformBrightnessTestValue = brightness;
+      addTearDown(dispatcher.clearPlatformBrightnessTestValue);
+      final key = GlobalKey();
+      await tester.pumpWidget(
+        RepaintBoundary(
+          key: key,
+          child: Switcher((method, args) async {
+            if (method == 'load') return {'profiles': []};
+            if (method == 'poll') return {};
+            return null;
+          }, fixedStage: true),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final surface = Theme.of(
+        tester.element(find.byType(Scaffold)),
+      ).colorScheme.surface;
+      Future<void> checkPanel() async {
+        final boundary =
+            key.currentContext!.findRenderObject() as RenderRepaintBoundary;
+        await tester.runAsync(() async {
+          final image = await boundary.toImage();
+          try {
+            final data = (await image.toByteData())!;
+            for (final x in [518, 700, 911]) {
+              final pixel = data.getUint32((465 * image.width + x) * 4);
+              expect(pixel, ((surface.toARGB32() & 0xffffff) << 8) | 0xff);
+            }
+          } finally {
+            image.dispose();
+          }
+        });
+      }
+
+      await checkPanel();
+      await tester.tap(find.text('新增配置').first);
+      await tester.pumpAndSettle();
+      await checkPanel();
+      await tester.tap(find.byTooltip('关闭面板'));
+      await tester.pumpAndSettle();
+      await checkPanel();
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets('首次连点等展开结束再聚焦，收起中反向不丢失新面板', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(913, 584);

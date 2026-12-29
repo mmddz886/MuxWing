@@ -16,6 +16,14 @@ extension Profile {
       .appendingPathComponent("com.bike.chatgptSwitcher/DockClients.noindex", isDirectory: true))
   let cache: URL
 
+  // The combined desktop app may declare the ChatGPT knot as its bundle
+  // icon. Read the Codex artwork from the exact installation we launch.
+  static func codexIcon(in source: URL) -> NSImage? {
+    let file = source.appendingPathComponent("Contents/Resources/icon-codex-light.png")
+    guard let icon = NSImage(contentsOf: file), icon.isValid else { return nil }
+    return icon
+  }
+
   static func image(for owner: Profile) -> NSImage? {
     guard let value = owner.icon else {
       guard owner.isXingchi, let frameworks = Bundle.main.privateFrameworksURL else { return nil }
@@ -72,7 +80,10 @@ extension Profile {
   // Finder custom icons are per bundle path. Never write to the installed app or
   // reuse a cached executable with a key. clonefile fails instead of copying GBs.
   func prepare(_ source: URL, owner: Profile) async -> URL {
-    guard let icon = Self.image(for: owner) else { return source }
+    let custom = owner.icon != nil || owner.isXingchi
+    guard let icon = custom ? Self.image(for: owner) : Self.codexIcon(in: source) else {
+      return source
+    }
     let root = cache
     let directory = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
     let copy = directory.appendingPathComponent(source.lastPathComponent, isDirectory: true)

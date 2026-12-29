@@ -166,6 +166,13 @@ class CompactEngine {
   final Send server, client;
   final String command;
   final int threshold;
+  final Packet? Function(String)? policy;
+  final bool enabled;
+  int? limitFor(String t) =>
+      policy == null ? threshold : policy!(t)?['threshold'] as int?;
+  bool resumeFor(String t) =>
+      resume && (policy == null || policy!(t)?['resume'] == true);
+
   final bool resume;
   final Counter Function(String) load;
   final void Function(String, Counter) save;
@@ -198,6 +205,8 @@ class CompactEngine {
     required this.changed,
     required this.clock,
     this.restore,
+    this.policy,
+    this.enabled = true,
   });
 
   Counter get(String t) => counters.putIfAbsent(t, () => load(t));
@@ -311,6 +320,10 @@ class CompactEngine {
   }
 
   void fromClient(Packet msg) {
+    if (!enabled) {
+      server(msg);
+      return;
+    }
     final method = msg['method'];
     if (msg['params'] != null && msg['params'] is! Packet) {
       server(msg);
@@ -318,7 +331,7 @@ class CompactEngine {
     }
     final Packet p = msg['params'] ?? <String, dynamic>{};
     final t = thread(p['threadId']);
-    if (method == 'initialize') {
+    if (enabled && method == 'initialize') {
       init = msg['id'];
       msg['params'] = p;
       (p['capabilities'] ??= <String, dynamic>{})['experimentalApi'] = true;
@@ -326,12 +339,16 @@ class CompactEngine {
     if (['thread/start', 'thread/resume', 'thread/fork'].contains(method) &&
         msg['id'] != null) {
       if (ready) {
-        final config = p['config'] ??= <String, dynamic>{};
-        final states = config['hooks.state'] ??= <String, dynamic>{};
+        // Internal starts can supply a Map<String, String> (effort only).
+        // Copy before adding the nested hook settings and boolean flag.
+        final config = <String, dynamic>{...?p['config'] as Packet?};
+        final states = <String, dynamic>{...?config['hooks.state'] as Packet?};
         trust.forEach((k, v) {
           states.putIfAbsent(k, () => v);
         });
+        config['hooks.state'] = states;
         config.putIfAbsent('features.hooks', () => true);
+        p['config'] = config;
         msg['params'] = p;
       }
       starts[msg['id']] = method;
@@ -341,7 +358,7 @@ class CompactEngine {
         _progress.remove(t);
         cancel(t);
         errors.remove(t);
-        if (ready && get(t).count >= threshold) {
+        if (ready && limitFor(t) != null && get(t).count >= limitFor(t)!) {
           begin(t, queued: msg);
           return;
         }
@@ -380,7 +397,7 @@ class CompactEngine {
 
   void hook(Packet data, void Function() reply) {
     final t = thread(data['thread_id'] ?? data['session_id']);
-    if (t == null || !ready) {
+    if (t == null || !ready || limitFor(t) == null) {
       reply();
       return;
     }
@@ -405,8 +422,8 @@ class CompactEngine {
         save(t, c);
         changed();
       } else if (e == 'PreModelRequest' &&
-          resume &&
-          c.count >= threshold &&
+          resumeFor(t) &&
+          c.count >= limitFor(t)! &&
           plan == null &&
           data['turn_id'] is String) {
         begin(t, previous: data['turn_id'], release: reply);
@@ -417,9 +434,13 @@ class CompactEngine {
   }
 
   void fromServer(Packet msg) {
+    if (!enabled) {
+      client(msg);
+      return;
+    }
     final id = msg['id'], m = msg['method'];
     if (m == null && id != null) {
-      if (id == init && msg['result'] != null) {
+      if (enabled && id == init && msg['result'] != null) {
         init = null;
         held = msg;
         discovery = clock();
@@ -459,7 +480,7 @@ class CompactEngine {
     if (t == null) return;
     final plan = plans[t];
     final turn = p['turn']?['id'];
-    if (ready && resume && plan == null) {
+    if (ready && resumeFor(t) && plan == null) {
       if (m == 'turn/started' && turn is String) {
         final active = _progress[t];
         if (active == null || (active.turn != null && active.turn != turn)) {
@@ -523,7 +544,7 @@ class CompactEngine {
     changed();
     if (plan.queued != null) {
       server(plan.queued!);
-    } else if (resume && !goals.contains(t) && plan.interrupted) {
+    } else if (resumeFor(t) && !goals.contains(t) && plan.interrupted) {
       final progress = plan.progress;
       if (progress?.blocked == true) {
         warn(t, '检测到重复操作，已暂停自动续跑。请确认任务进度。');

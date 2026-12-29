@@ -38,12 +38,7 @@ extension _Editor on _HomeState {
     base = p ?? Profile.blank();
     icon = base.icon;
     responses = base.responses;
-    compactOn = base.compact != null;
-    limit.text = (base.compact?.threshold ?? 90).toString();
-    showStrip = base.compact?.overlay ?? true;
-    resumeTask = base.compact?.resume ?? false;
     url.text = base.url;
-    model.text = base.model;
     name.text = base.name;
     if (!await show(Panel.edit)) return;
     if (p == null) {
@@ -59,13 +54,14 @@ extension _Editor on _HomeState {
       return;
     }
     if (p.hasKey) {
+      final serial = transition;
       try {
         final value = await call('resolve', {'profile': p.toJson()});
-        if (base.id == p.id && panel == Panel.edit) {
+        if (mounted && serial == transition) {
           update(() => stored = value);
         }
       } catch (e) {
-        if (base.id == p.id) result(message(e));
+        if (mounted && serial == transition) result(message(e));
       }
     }
   }
@@ -121,12 +117,34 @@ extension _Editor on _HomeState {
 
   void changed() => update(() => note = '');
   Future<void> save() async {
+    Profile? added;
     await perform('正在保存…', () async {
       final p = draft.checked();
+      final adding = original == null;
+      if (hub?.uses(p.id) == true) throw '请先关闭使用此配置的聚合订阅窗口，再保存修改。';
+      final changedSite =
+          entered.isNotEmpty ||
+          p.url != base.url ||
+          p.responses != base.responses;
       await call('save', {'profile': p.toJson(), 'key': entered});
-      close();
+      if (changedSite) modelCache?.discard(p);
+      if (adding) {
+        loadingModels = true;
+      } else {
+        close();
+      }
       query.clear();
       await load();
+      if (!mounted) return;
+      if (adding) {
+        // The host assigns a new revision and key ID when it stores the key.
+        added = find(p.id);
+        if (added == null) {
+          loadingModels = false;
+          throw '配置已保存，但未能重新读取配置。请重新打开 MuxWing。';
+        }
+        return;
+      }
       flash(
         info(p.id)['stale'] == true ||
                 status.values.any(
@@ -136,6 +154,8 @@ extension _Editor on _HomeState {
             : '已保存「${p.name}」',
       );
     }, inline: true);
+    // Keep the panel usable while the provider is responding.
+    if (mounted && added != null) await _openModels(added!);
   }
 
   Future<void> testConnection() async {
@@ -420,27 +440,11 @@ extension _Editor on _HomeState {
     }
   }
 
-  Widget field(
-    String title,
-    Widget child, {
-    bool optional = false,
-    bool border = true,
-  }) => Column(
+  Widget field(String title, Widget child, {bool border = true}) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
     spacing: 7,
     children: [
-      SizedBox(
-        height: 18,
-        child: Row(
-          children: [
-            Text(title, style: label),
-            if (optional) ...[
-              const Spacer(),
-              Text('可选', style: small.copyWith(color: muted)),
-            ],
-          ],
-        ),
-      ),
+      Text(title, style: label),
       if (!border)
         child
       else
@@ -450,10 +454,14 @@ extension _Editor on _HomeState {
             builder: (ctx) {
               final focus = Focus.of(ctx).hasFocus;
               return Container(
-                constraints: const BoxConstraints(minHeight: 36),
-                padding: const EdgeInsets.symmetric(horizontal: 11),
+                constraints: const BoxConstraints(minHeight: _rowHeight),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
                 decoration: BoxDecoration(
                   color: fg.withValues(alpha: dark ? .045 : .019),
+                  borderRadius: BorderRadius.circular(9),
+                ),
+                // Paint focus without changing the text inset.
+                foregroundDecoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(9),
                   border: Border.all(
                     color: focus ? accent : edge,
@@ -482,7 +490,11 @@ extension _Editor on _HomeState {
     autocorrect: false,
     enableSuggestions: false,
     enableIMEPersonalizedLearning: !key,
-    style: TextStyle(fontSize: 13, fontFamily: key ? 'monospace' : null),
+    textAlignVertical: TextAlignVertical.center,
+    style: label.copyWith(
+      fontWeight: FontWeight.normal,
+      fontFamily: key ? 'monospace' : null,
+    ),
     decoration: InputDecoration(
       hintText: hint,
       contentPadding: const EdgeInsets.symmetric(vertical: 7),
@@ -493,20 +505,16 @@ extension _Editor on _HomeState {
       changed();
     },
   );
-  Widget header(String title) => bar([
+  Widget header(String title, {Widget? trailing}) => bar([
     Expanded(
       child: Text(title, style: heading, overflow: TextOverflow.ellipsis),
     ),
+    ?trailing,
     IconButton(
       tooltip: '关闭面板',
-      style: IconButton.styleFrom(
-        backgroundColor: fg.withValues(alpha: .06),
-        fixedSize: const Size.square(26),
-        minimumSize: Size.zero,
-        padding: EdgeInsets.zero,
-      ),
+      style: panelButtonStyle,
       onPressed: cancel,
-      icon: Icon(Icons.close, size: 15, color: muted),
+      icon: const Icon(Icons.close_rounded, size: 19),
     ),
   ]);
   Widget feedback() => note.isEmpty
@@ -518,94 +526,13 @@ extension _Editor on _HomeState {
             borderRadius: BorderRadius.circular(9),
             color: (success ? green : Colors.orange).withValues(alpha: .1),
           ),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            spacing: 8,
-            children: [
-              Icon(
-                success ? Icons.check_circle : Icons.info_outline,
-                size: 16,
-                color: success ? green : Colors.orange,
-              ),
-              Expanded(
-                child: SelectableText(
-                  note,
-                  style: small.copyWith(color: fg, height: 1.5),
-                ),
-              ),
-            ],
+          child: noticeLine(
+            success ? Icons.check_circle : Icons.info_outline,
+            note,
+            color: success ? green : Colors.orange,
+            selectable: true,
           ),
         );
-  Widget settingSwitch(String text, bool on, ValueChanged<bool> change) => Row(
-    children: [
-      Expanded(child: Text(text, style: label)),
-      SizedBox(
-        width: 36,
-        height: 22,
-        child: FittedBox(
-          child: CupertinoSwitch(
-            value: on,
-            activeTrackColor: blue,
-            onChanged: (v) {
-              change(v);
-              changed();
-            },
-          ),
-        ),
-      ),
-    ],
-  );
-  Widget compactSection() => Column(
-    crossAxisAlignment: CrossAxisAlignment.start,
-    spacing: 10,
-    children: [
-      Divider(height: 1, color: edge),
-      settingSwitch('自动压缩上下文', compactOn, (v) => compactOn = v),
-      if (compactOn) ...[
-        Row(
-          children: [
-            const Expanded(child: Text('压缩阈值', style: label)),
-            SizedBox(
-              width: 65,
-              child: TextField(
-                controller: limit,
-                textAlign: TextAlign.center,
-                keyboardType: TextInputType.number,
-                inputFormatters: [
-                  FilteringTextInputFormatter.digitsOnly,
-                  LengthLimitingTextInputFormatter(2),
-                ],
-                onChanged: (_) => changed(),
-                style: label,
-                decoration: const InputDecoration(
-                  isDense: true,
-                  border: OutlineInputBorder(),
-                  contentPadding: EdgeInsets.symmetric(vertical: 8),
-                ),
-              ),
-            ),
-            gap,
-            const Text('次', style: small),
-          ],
-        ),
-        Text(
-          '按会话累计成功生成次数（2–95）。达到阈值后，下次请求前压缩，可能消耗额度。',
-          style: small.copyWith(color: muted, height: 1.5),
-        ),
-        settingSwitch('显示轮数悬浮窗', showStrip, (v) => showStrip = v),
-        settingSwitch('任务中途压缩并自动续跑', resumeTask, (v) => resumeTask = v),
-        Text(
-          resumeTask
-              ? '压缩后会根据摘要和已完成步骤继续任务，并检查重复调用。付款、发布等操作仍可能重复，建议关闭。'
-              : '只在新一轮对话开始前压缩，不打断进行中的任务。',
-          style: small.copyWith(
-            color: resumeTask ? Colors.orange : muted,
-            height: 1.5,
-          ),
-        ),
-      ],
-    ],
-  );
   Widget editor() {
     final p = original;
     final prompt = stored.isNotEmpty && base.url == url.text.trim()
@@ -617,7 +544,6 @@ extension _Editor on _HomeState {
         ? mask(secret.text)
         : '';
     final overlay = !reveal && masked.isNotEmpty;
-    final fixed = model.text.trim().isNotEmpty;
     return Column(
       children: [
         header(
@@ -626,6 +552,22 @@ extension _Editor on _HomeState {
               : p.hasKey
               ? '编辑配置'
               : '设置密钥',
+          trailing: p == null
+              ? null
+              : IconButton(
+                  tooltip: '删除配置「${p.name}」',
+                  style: panelButtonStyle.copyWith(
+                    foregroundColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.disabled)
+                          ? muted
+                          : dark
+                          ? Colors.redAccent.shade100
+                          : Colors.red.shade700,
+                    ),
+                  ),
+                  onPressed: testing ? null : () => removeProfiles([p]),
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                ),
         ),
         Expanded(
           child: ListView(
@@ -703,9 +645,9 @@ extension _Editor on _HomeState {
                                   IgnorePointer(
                                     child: Text(
                                       masked,
-                                      style: const TextStyle(
+                                      style: label.copyWith(
                                         fontFamily: 'monospace',
-                                        fontSize: 13,
+                                        fontWeight: FontWeight.normal,
                                       ),
                                       maxLines: 1,
                                     ),
@@ -734,11 +676,6 @@ extension _Editor on _HomeState {
                       ),
                     ),
                     field('API 端点', input(url, 'https://api.example.com/v1')),
-                    field(
-                      '模型 ID',
-                      input(model, '默认使用 $standardModel'),
-                      optional: true,
-                    ),
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       spacing: 5,
@@ -747,33 +684,22 @@ extension _Editor on _HomeState {
                           children: [
                             const Text('使用 Responses API', style: label),
                             const Spacer(),
-                            SizedBox(
-                              width: 36,
-                              height: 22,
-                              child: FittedBox(
-                                child: CupertinoSwitch(
-                                  value: responses,
-                                  activeTrackColor: blue,
-                                  onChanged: (v) {
-                                    responses = v;
-                                    changed();
-                                  },
-                                ),
-                              ),
-                            ),
+                            compactSwitch(responses, (v) {
+                              responses = v;
+                              changed();
+                            }),
                           ],
                         ),
                         Text(
-                          responses
-                              ? fixed
-                                    ? '此窗口固定使用指定模型，支持流式回复。请保持切换器运行。'
-                                    : '直连 /responses，可在客户端选模型。'
-                              : '${fixed ? "所有聊天使用指定模型。" : ""}本机转接到 /chat/completions，请保持切换器运行。',
+                          !responses
+                              ? '转接到 /chat/completions，请保持切换器运行。'
+                              : p == null
+                              ? '保存后自动读取模型列表，请勾选要使用的模型。'
+                              : '保存后点击配置行，勾选要使用的模型。',
                           style: small.copyWith(color: muted, height: 1.5),
                         ),
                       ],
                     ),
-                    compactSection(),
                   ],
                 ),
               ),
@@ -782,14 +708,6 @@ extension _Editor on _HomeState {
           ),
         ),
         bar([
-          if (p != null)
-            button(
-              '删除配置',
-              testing ? null : () => remove(p),
-              link: true,
-              danger: true,
-              icon: Icons.delete_outline,
-            ),
           button(
             testing ? '停止测试' : '测试连接',
             testConnection,

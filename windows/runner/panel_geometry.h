@@ -21,6 +21,9 @@ struct Layout {
   int dpi;
 
   int Pixels(int logical) const { return (logical * dpi + 48) / 96; }
+  int Height(int logical, int work_height, int decoration) const {
+    return std::min(work_height, Pixels(logical) + decoration);
+  }
   int Available() const { return std::max(1, right - left - border); }
   int Stage() const {
     // At extremely high scaling keep Flutter's single-pane fallback usable.

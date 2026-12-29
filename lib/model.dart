@@ -8,6 +8,7 @@ const channel = MethodChannel('switcher');
 const standardModel = 'gpt-6.3-astra';
 const xingchi = '020DA528-B522-467B-9087-271B408A0068';
 const official = 'official';
+const sharedWindow = 'muxwing';
 typedef Json = Map<String, dynamic>;
 typedef Backend = Future<dynamic> Function(String method, Json args);
 
@@ -86,22 +87,11 @@ String endpoint(String raw) {
 
 class CompactOptions {
   final int threshold;
-  final bool overlay, resume;
-  const CompactOptions({
-    this.threshold = 90,
-    this.overlay = true,
-    this.resume = false,
-  });
-  factory CompactOptions.from(Map m) => CompactOptions(
-    threshold: m['threshold'],
-    overlay: m['overlay'],
-    resume: m['resume'],
-  );
-  Json toJson() => {
-    'threshold': threshold,
-    'overlay': overlay,
-    'resume': resume,
-  };
+  final bool resume;
+  const CompactOptions({this.threshold = 90, this.resume = false});
+  factory CompactOptions.from(Map m) =>
+      CompactOptions(threshold: m['threshold'], resume: m['resume']);
+  Json toJson() => {'threshold': threshold, 'resume': resume};
 }
 
 class Profile {
@@ -126,7 +116,7 @@ class Profile {
     revision: data['revision'],
     name: data['name'],
     url: data['endpoint'],
-    model: data['model'],
+    model: data['model'] ?? '',
     icon: data['icon'],
     keyID: data['keyID'],
     responses: data['responses'],
@@ -165,8 +155,9 @@ class Profile {
     );
   }
 
+  // A legacy model is only a preference when the provider still offers it.
   String get effective => model.isEmpty ? standardModel : model;
-  bool get bridge => !responses || model.isNotEmpty;
+  bool get bridge => !responses;
   bool get hasKey =>
       keyID != null || id == xingchi && url == 'https://api.xingchiapi.com/v1';
   Json toJson() => {

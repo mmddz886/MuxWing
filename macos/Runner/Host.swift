@@ -4,10 +4,12 @@ import FlutterMacOS
 @MainActor final class Host {
   let store: ProfileStore
   let pool: WindowPool
+  private var consentPanel: SwitchConsentPanel?
+  private var preparing: (run: String, panel: SwitchConsentPanel)?
   private var plans = [HistoryClear.Plan]()
+  private var deletion: (token: String, plans: [String: HistoryClear.Plan])?
   private var initialized = false
   private let demo = CommandLine.arguments.contains("--preview")
-  private lazy var strip = CompactPanel()
   weak var window: MainFlutterWindow?
 
   init(_ window: MainFlutterWindow) {
@@ -19,6 +21,7 @@ import FlutterMacOS
       : Layout.user
     store = ProfileStore(layout: layout)
     pool = WindowPool(layout: layout)
+    if !demo { HandoffPDF.prune() }
   }
 
   private func profile(_ id: String) throws -> Profile {
@@ -27,7 +30,7 @@ import FlutterMacOS
     }
     return p
   }
-  private func location(_ id: String) throws -> ChatLocation {
+  private func importSource(_ id: String) throws -> ChatLocation {
     let user = FileManager.default.homeDirectoryForCurrentUser
     if id == "official" || id == "xingchi" {
       let kind: NativeClient = id == "official" ? .official : .xingchi
@@ -36,16 +39,26 @@ import FlutterMacOS
         home: user.appendingPathComponent(id == "official" ? ".codex" : ".codex-xingchi"),
         electron: kind.dataDirectory)
     }
+    return try apiLocation(id)
+  }
+  private func apiLocation(_ id: String) throws -> ChatLocation {
     let p = try profile(id)
     guard let l = pool.windows[p.id]?.layout else { throw Failure("无法定位该窗口。") }
     return ChatLocation(id: id, name: p.name, home: l.home, electron: l.electron)
   }
   private func checkIdle(_ id: String) throws -> ChatLocation {
-    let target = try location(id)
+    let target = try apiLocation(id)
     guard !target.occupied, pool.poll().keys.allSatisfy({ $0.uuidString != id }) else {
       throw Failure("请先完全退出「\(target.name)」。")
     }
     return target
+  }
+  private func clearHistory(_ plan: HistoryClear.Plan) async throws -> URL? {
+    try await Task.detached {
+      try HistoryClear.clear(plan) {
+        try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
+      }
+    }.value
   }
   private func poll() -> [String: Any] {
     let running = pool.poll()
@@ -55,6 +68,12 @@ import FlutterMacOS
       return ["pid": Int(pid), "bytes": Int(ClientMemory.measure(pid)?.bytes ?? 0)]
     }
     if !demo { result["official"] = status(NativeClient.official.running()?.processIdentifier) }
+    if !demo, let record = pool.shared.running()?.1 {
+      var s = status(record.pid)
+      s["compactRun"] = record.compactRun
+      s["home"] = pool.shared.layout.home.path
+      result["muxwing"] = s
+    }
     for p in store.list {
       guard let client = pool.windows[p.id] else { continue }
       var s = status(running[p.id]?.pid)
@@ -88,24 +107,16 @@ import FlutterMacOS
     let id = args["id"] as? String ?? ""
     let key = args["key"] as? String ?? ""
     switch method {
-    case "compactFront":
-      return NSWorkspace.shared.frontmostApplication.map { Int($0.processIdentifier) }
-    case "compactStrip":
-      if let pid = args["pid"] as? Int32, let width = args["width"] as? Int,
-         let pixels = args["pixels"] as? FlutterStandardTypedData,
-         pool.windows.values.contains(where: { client in
-           guard let record = client.running()?.1 else {return false}
-           return record.pid == pid && record.compactRun != nil
-         }) {
-        strip.show(pid:pid,width:width,rgba:pixels.data)
-      } else { strip.clear() }
     case "panel":
       await window?.expand(
         args["open"] as? Bool == true, immediate: args["immediate"] as? Bool == true)
+    case "reveal": window?.reveal()
     case "hide": window?.orderOut(nil)
+    case "desktopAvailable": return demo || (try? Launcher.desktopApp()) != nil
     case "officialIcon":
       if let url = try? Launcher.desktopApp() {
-        return png(NSWorkspace.shared.icon(forFile: url.path), size: 64)
+        let icon = DockClient.codexIcon(in: url) ?? NSWorkspace.shared.icon(forFile: url.path)
+        return png(icon, size: 64)
       }
     case "symbol":
       if let icon = NSImage(systemSymbolName: id, accessibilityDescription: nil) {
@@ -159,6 +170,7 @@ import FlutterMacOS
         if pool.original.sessionsExist && pool.legacyOwner == nil { extras["legacy"] = "旧版切换器" }
         defer { store.cleanupError = nil }
         return [
+          "compressionRoot": store.layout.root.path,
           "profiles": try JSONSerialization.jsonObject(with: JSONEncoder().encode(store.list)),
           "warning": store.cleanupError ?? warning, "sources": extras, "preview": demo,
           "traceMotion": demo && CommandLine.arguments.contains("--trace-motion"),
@@ -171,6 +183,7 @@ import FlutterMacOS
       }
       switch method {
       case "poll": return poll()
+      case "catalogCli": return try Launcher.stockCLI(in: Launcher.desktopApp()).path
       case "turns":
         let owner = try profile(id)
         return pool.windows[owner.id]?.activeTurns()
@@ -180,14 +193,114 @@ import FlutterMacOS
         if method == "resolve" { return try store.resolve(draft.validated(), entered: key) }
         _ = try store.save(draft, entered: key)
         pool.sync(store.list)
+      case "previewDelete":
+        deletion = nil
+        let ids = args["ids"] as? [String] ?? [id]
+        guard !ids.isEmpty, Set(ids).count == ids.count else { throw Failure("配置已变化。") }
+        let targets = try ids.map { try checkIdle($0) }
+        let token = UUID().uuidString
+        deletion = (token, [:])
+        let checked = try await Task.detached {
+          try targets.map { try HistoryClear.preview($0) }
+        }.value
+        guard deletion?.token == token else { throw Failure("请重新核对聊天记录。") }
+        deletion = (token, Dictionary(uniqueKeysWithValues: checked.map { ($0.target.id, $0) }))
+        let xingchi = ids.contains { id in
+          guard let uuid = UUID(uuidString: id) else { return false }
+          return pool.windows[uuid]?.layout.xingchiUser != nil
+        }
+        return ["token": token, "count": checked.reduce(0) { $0 + $1.count }, "xingchi": xingchi]
       case "delete":
+        let token = deletion?.token
+        let plan = deletion?.plans.removeValue(forKey: id)
+        if plan == nil || deletion?.plans.isEmpty == true || token != (args["chatToken"] as? String) {
+          deletion = nil
+        }
         let p = try profile(id)
-        _ = try checkIdle(id)
+        guard !store.locked else { throw Failure("配置文件只读。") }
+        let target = try checkIdle(id)
         guard !pool.poll().values.contains(where: { $0.profile == p.id }) else {
           throw Failure("请先退出使用该配置的客户端。")
         }
-        try store.delete(p)
+        var backup: URL?
+        if let requested = args["chatToken"] {
+          guard let token, requested as? String == token, let plan,
+            plan.target.id == id, plan.target.home == target.home
+          else { throw Failure("请重新核对该配置的聊天记录。") }
+          backup = try await clearHistory(plan)
+        }
+        do {
+          try store.delete(p)
+        } catch {
+          guard args["chatToken"] != nil else { throw error }
+          let recovery = backup.map { "恢复目录 \($0.path)" } ?? "请检查废纸篓。"
+          throw Failure("已清理聊天记录，但配置删除失败。\(recovery)")
+        }
         pool.sync(store.list)
+        return backup?.path
+      case "switchConsent":
+        guard consentPanel == nil, let run = args["run"] as? String,
+          let (_, record) = pool.shared.running(), record.compactRun == run,
+          let panel = SwitchConsentPanel.make(pid: record.pid, fields: args)
+        else { return false }
+        consentPanel = panel
+        defer { consentPanel = nil }
+        let accepted = await panel.ask()
+        guard accepted, pool.shared.running()?.1 == record else { return false }
+        if args["notice"] != nil && args["detail"] != nil {
+          _ = preparing?.panel.endProgress()
+          preparing = (run, panel)
+          panel.showProgress()
+        }
+        return true
+      case "switchDraft":
+        guard let run = args["run"] as? String, let pending = preparing, pending.run == run else { return false }
+        preparing = nil
+        guard pending.panel.endProgress(), let (_, record) = pool.shared.running(),
+              record.compactRun == run, consentPanel == nil else { return false }
+        let draft = args["draft"] as? String
+        let fields: [String: String]
+        if draft == nil {
+          fields = ["notice": args["failure"] as? String ?? "未能生成摘要。"]
+        } else {
+          var notice = "未能打开目标聊天"
+          if let id = args["thread"] as? String, UUID(uuidString: id) != nil {
+            notice = "未能生成摘要 PDF"
+            if let document = args["document"] as? [String: String],
+               let message = document["pending"],
+               let file = try? HandoffPDF.write(document) {
+              notice = "未能把摘要 PDF 添加到新聊天"
+              if let prompt = HandoffPDF.prompt(file: file, pending: message),
+                 DraftLink.deliver(prompt, thread: id, pid: record.pid) { return true }
+            }
+          }
+          fields = ["notice": notice, "detail": "原聊天已保留，消息未发送。可复制文字版摘要，粘贴到目标聊天。", "action": "复制草稿"]
+        }
+        guard let panel = SwitchConsentPanel.make(pid: record.pid, fields: fields) else { return false }
+        consentPanel = panel
+        defer { consentPanel = nil }
+        if await panel.ask(), let draft, pool.shared.running()?.1 == record {
+          NSPasteboard.general.clearContents()
+          NSPasteboard.general.setString(draft, forType: .string)
+        }
+        return false
+      case "shared":
+        let client = pool.shared
+        let current = client.running()
+        guard Int(current?.1.pid ?? 0) == args["pid"] as? Int else { throw Failure("聚合订阅状态已变化，请重试。") }
+        if let (app, record) = current {
+          if args["quit"] as? Bool == true { try await client.quit(record) }
+          else { client.focus(app) }
+          return nil
+        }
+        guard let port = args["port"] as? Int, (1...65535).contains(port),
+              let token = args["token"] as? String, token.count == 72,
+              let run = args["run"] as? String, UUID(uuidString: run) != nil
+        else { throw Failure("聚合订阅启动参数无效。") }
+        let p = Profile(name: "MuxWing", endpoint: "http://127.0.0.1:\(port)/v1",
+                        compact: CompactOptions(threshold: 90, resume: false))
+        try await client.switchTo(p, owner: p, key: "", catalog: Data(), allowedToClose: nil,
+                                  shared: (port, token, run))
       case "launch", "quit":
         if id == "official" {
           try await pool.original.openOfficial()
@@ -209,12 +322,25 @@ import FlutterMacOS
         {
           c.focus(app)
         } else {
-          try await c.switchTo(p, owner: owner, key: store.resolve(p, entered: ""), allowedToClose: old)
+          guard args["revision"] as? String == p.revision.uuidString,
+            let catalog = args["catalog"] as? String, !catalog.isEmpty,
+            let selected = args["selectedModel"] as? String, !selected.isEmpty
+          else { throw Failure("配置已变化，请重新打开以获取模型。") }
+          var launchProfile = p
+          launchProfile.model = selected
+          if args["disableCompact"] as? Bool == true {
+            launchProfile.compact = nil
+          } else if let options = args["compact"] as? [String: Any] {
+            launchProfile.compact = try JSONDecoder().decode(
+              CompactOptions.self, from: JSONSerialization.data(withJSONObject: options))
+          }
+          try await c.switchTo(launchProfile.validated(), owner: owner, key: store.resolve(p, entered: ""),
+            catalog: Data(catalog.utf8), allowedToClose: old, useV1: args["useV1"] as? Bool == true)
         }
       case "import":
         let dst = try checkIdle(id).home
         let from = args["from"] as? String ?? ""
-        let src = try from == "legacy" ? pool.original.layout.home : location(from).home
+        let src = try from == "legacy" ? pool.original.layout.home : importSource(from).home
         return try await Task.detached { try HistoryImport.run(source: src, destination: dst) }
           .value
       case "preview":
@@ -228,12 +354,10 @@ import FlutterMacOS
         var report = [String]()
         for item in approved {
           do {
-            _ = try checkIdle(item.target.id)
-            let backup = try await Task.detached {
-              try HistoryClear.clear(item) {
-                try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
-              }
-            }.value
+            guard try checkIdle(item.target.id).home == item.target.home else {
+              throw Failure("窗口目录已变化，请重新核对聊天记录。")
+            }
+            let backup = try await clearHistory(item)
             report.append(
               item.target.name + "：" + (backup.map { "恢复目录 " + $0.path } ?? "已清理 \(item.count) 条会话")
             )

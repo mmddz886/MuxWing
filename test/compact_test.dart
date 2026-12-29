@@ -1,13 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:flutter/services.dart';
-import 'package:md_codex_switcher/model.dart';
-import 'package:md_codex_switcher/compact_strip.dart';
-import 'package:md_codex_switcher/main.dart';
+import 'package:muxwing/model.dart';
+import 'package:muxwing/compression.dart';
+import 'package:muxwing/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter_test/flutter_test.dart';
-import 'package:sqlite3/sqlite3.dart';
 import '../tool/compact.dart' show wraps, toolFingerprint;
 import '../tool/compact_engine.dart';
 
@@ -94,6 +92,23 @@ void main() {
     },
   };
   setUp(() => setup());
+  test('带推理强度的续聊能同时加载压缩设置，保留已选强度', () {
+    setup(limit: 90, resume: false);
+    e.trust['test'] = {'enabled': true};
+    final selected = {'model_reasoning_effort': 'medium'};
+    e.fromClient({
+      'id': 'handoff',
+      'method': 'thread/start',
+      'params': <String, dynamic>{'config': selected},
+    });
+    expect(sent.single['params']['config'], {
+      'model_reasoning_effort': 'medium',
+      'hooks.state': {
+        'test': {'enabled': true},
+      },
+      'features.hooks': true,
+    });
+  });
   test('只包装本地标准流，不影响其他 CLI 命令', () {
     expect(wraps(['app-server', '--listen', 'stdio://']), isTrue);
     for (final args in [
@@ -402,172 +417,128 @@ void main() {
     e.fromClient(input(9));
     expect(sent.last, input(9));
   });
-  test('只显示已选本地会话，多账号歧义与过窄时隐藏', () {
-    final db = sqlite3.openInMemory();
-    addTearDown(db.dispose);
-    db.execute('create table settings(scope text,key text,value text)');
-    void row(String s, String k, Object v) =>
-        db.execute('insert into settings values(?,?,?)', [s, k, jsonEncode(v)]);
-    row('a', 'desktop-last-route-v1', {'route': '/local/current'});
-    expect(selectedConversation(db), (thread: 'current', width: 232));
-    row('a', 'sidebar-width', 95);
-    expect(selectedConversation(db), isNull);
-    row('a', 'sidebar-width', 290);
-    expect(selectedConversation(db)?.width, 262);
-    row('b', 'desktop-last-route-v1', {'route': '/local/other'});
-    expect(selectedConversation(db), isNull);
-  });
-  test('新聊天、纯字符串路由与后台会话分别计数，失联时不显示过期数字', () async {
-    final home = Directory.systemTemp.createTempSync('strip-test-');
-    addTearDown(() => home.deleteSync(recursive: true));
-    final db = sqlite3.open('${home.path}/.codex-global-state.sqlite');
-    addTearDown(db.dispose);
-    db.execute('create table settings(scope text,key text,value text)');
-    void route(Object value) {
-      db.execute('delete from settings');
-      db.execute('insert into settings values(?,?,?)', [
-        'electron-owner-atoms:signed-out',
-        'desktop-last-route-v1',
-        jsonEncode(value),
-      ]);
-    }
-
-    final status = File('${home.path}/switcher-compact/status.json')
+  test('压缩进度不读取前台窗口，过滤官方、失联和过期数据，最近生成排在前面', () async {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final file = File('${dir.path}/switcher-compact/status.json')
       ..createSync(recursive: true);
-    void publish(Map threads) => status.writeAsStringSync(
+    final state = {'pid': 1, 'home': dir.path, 'compactRun': 'run'};
+    final data = {
+      'run': 'run',
+      'ready': true,
+      'shared': true,
+      'updated': DateTime.now().millisecondsSinceEpoch,
+      'threads': {
+        for (final (key, t) in [('a', 1), ('b', 2), ('openai', 3)])
+          key: {
+            'provider': key,
+            'threshold': 90,
+            'count': t,
+            'compactions': 1,
+            'updated': t,
+          },
+        'oldOfficial': {'threshold': null, 'count': 17, 'compactions': 0},
+      },
+    };
+    file.writeAsStringSync(jsonEncode(data));
+    Future<List<ProgressRow>> read() => compressionProgress(
+      {official: state, sharedWindow: state},
+      {'a': '甲', 'b': '乙'},
+    );
+    final rows = await read();
+    expect(rows.map((r) => r.name), ['乙', '甲']);
+    expect(rows.first.count, 2);
+    expect(rows.first.total, 1);
+    state['compactRun'] = 'other';
+    expect(await read(), isEmpty);
+    state['compactRun'] = 'run';
+    data['updated'] = 0;
+    file.writeAsStringSync(jsonEncode(data));
+    expect(await read(), isEmpty);
+    file.writeAsStringSync(
       jsonEncode({
-        'run': 'active',
+        'run': 'run',
         'ready': true,
-        'threshold': 90,
+        'threshold': 23,
         'updated': DateTime.now().millisecondsSinceEpoch,
-        'threads': threads,
+        'threads': {
+          'first': {'count': 2, 'compactions': 3},
+        },
       }),
     );
-    Future<StripData?> read() => readStrip(home.path, 'active', 2);
-    publish({});
-    expect(await read(), (
-      width: 232,
-      count: 0,
-      limit: 90,
-      total: 0,
-      phase: 'new',
-    ));
-    route('/local/current');
-    expect(await read(), (
-      width: 232,
-      count: 0,
-      limit: 90,
-      total: 0,
-      phase: 'waiting',
-    ));
-    publish({
-      'current': {'count': 7, 'compactions': 1, 'phase': 'idle'},
-      'background': {'count': 33, 'compactions': 4, 'phase': 'idle'},
-    });
-    route('/local/current?view=chat');
-    expect(await read(), (
-      width: 232,
-      count: 7,
-      limit: 90,
-      total: 1,
-      phase: 'idle',
-    ));
-    expect((await readStrip(home.path, 'other', 90))?.phase, 'offline');
-    route('/local/missing');
-    expect((await read())?.count, isNull);
-    route('/');
-    expect(await read(), (
-      width: 232,
-      count: 0,
-      limit: 90,
-      total: 0,
-      phase: 'new',
-    ));
-    route({'route': '/new'});
-    expect((await read())?.count, 0);
-    for (final other in [
-      '/settings',
-      '/plugins',
-      '/remote/id',
-      {'other': '/'},
-    ]) {
-      route(other);
-      expect(await read(), isNull);
-    }
+    final single = await compressionProgress(
+      {official: state, 'a': state},
+      {'a': '独立'},
+    );
+    expect(single.single.name, '独立');
+    expect(single.single.threshold, 23);
   });
-  testWidgets('设置可独立开启保存，默认不在任务中自动续跑', (tester) async {
-    tester.view.physicalSize = const Size(913, 584);
+
+  test('压缩策略持久化，停用后保留阈值与续跑偏好', () {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    expect(CompressionPolicy.load(dir.path), isNull);
+    const options = CompactOptions(threshold: 33, resume: true);
+    const CompressionPolicy(true, options).save(dir.path);
+    expect(CompressionPolicy.load(dir.path)!.effective!.threshold, 33);
+    const CompressionPolicy(false, options).save(dir.path);
+    final off = CompressionPolicy.load(dir.path)!;
+    expect(off.effective, isNull);
+    expect(off.options.resume, isTrue);
+    expect(off.options.threshold, 33);
+  });
+
+  testWidgets('主界面统一开关和阈值，不写入单个配置，不自动开启续跑', (tester) async {
+    tester.view.physicalSize = const Size(516, 584);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    var p = Profile(
-      name: '星驰',
-      id: uuid(),
-      revision: uuid(),
-      url: 'https://example.invalid',
-      keyID: uuid(),
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final profiles = List.generate(
+      3,
+      (i) => Profile(
+        name: '站点$i',
+        id: uuid(),
+        revision: uuid(),
+        url: 'https://example.invalid',
+        keyID: uuid(),
+        compact: i == 0 ? const CompactOptions(resume: true) : null,
+      ),
     );
     await tester.pumpWidget(
       Switcher((m, a) async {
         if (m == 'load') {
           return {
-            'profiles': [p.toJson()],
+            'profiles': profiles.map((p) => p.toJson()).toList(),
+            'compressionRoot': dir.path,
           };
         }
-        if (m == 'save') p = Profile.from(a['profile']);
-        if (m == 'poll') return {};
-        if (m == 'resolve') return 'test-key';
+        if (m == 'poll') {
+          return {
+            official: {'pid': 1},
+          };
+        }
+        if (m == 'save' || m == 'launch' || m == 'quit') fail('不应修改配置或客户端');
         return null;
       }),
     );
     await tester.pumpAndSettle();
-    Future<void> tap(Finder find) async {
-      await tester.ensureVisible(find);
-      await tester.pumpAndSettle();
-      await tester.tap(find);
-      await tester.pumpAndSettle();
-    }
-
-    await tap(find.byTooltip('管理星驰'));
-    await tap(find.text('编辑配置'));
-    expect(find.text('压缩阈值'), findsNothing);
-    await tap(find.byType(CupertinoSwitch).at(1));
-    expect(find.text('压缩阈值'), findsOneWidget);
-    await tester.enterText(find.byType(TextField).last, '25');
-    await tap(find.text('保存'));
-    expect(p.compact?.threshold, 25);
-    expect(p.compact?.overlay, true);
-    expect(p.compact?.resume, false);
+    expect(find.textContaining('沿用各配置'), findsOneWidget);
+    await tester.tap(find.byType(CupertinoSwitch));
+    await tester.pumpAndSettle();
+    expect(CompressionPolicy.load(dir.path)!.effective!.resume, false);
+    expect(find.textContaining('等待 API 会话'), findsOneWidget);
+    await tester.tap(find.byTooltip('压缩设置'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '25');
+    await tester.tap(find.text('保存'));
+    await tester.pumpAndSettle();
+    expect(CompressionPolicy.load(dir.path)!.effective!.threshold, 25);
+    await tester.tap(find.byType(CupertinoSwitch));
+    await tester.pumpAndSettle();
+    expect(CompressionPolicy.load(dir.path)!.enabled, false);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
-  });
-  testWidgets('深色悬浮窗在窄栏和正常栏均可绘制', (tester) async {
-    await tester.runAsync(() async {
-      if (Platform.isMacOS && Platform.environment['STRIP_PREVIEW'] != null) {
-        final font = FontLoader('.AppleSystemUIFont');
-        font.addFont(
-          File(
-            '/System/Library/Fonts/Hiragino Sans GB.ttc',
-          ).readAsBytes().then((b) => ByteData.view(b.buffer)),
-        );
-        await font.load();
-      }
-      for (final width in [100, 232, 262]) {
-        final blank = width == 232;
-        final pixels = await drawStrip((
-          width: width,
-          count: blank ? 0 : 37,
-          limit: 90,
-          total: blank ? 0 : 2,
-          phase: blank ? 'new' : 'idle',
-        ));
-        expect(pixels.length, width * 88 * 16);
-        if (Platform.environment['STRIP_PREVIEW'] != null && width >= 232) {
-          Directory('build/ac-check').createSync(recursive: true);
-          File(
-            'build/ac-check/${blank ? "new" : "panel"}.rgba',
-          ).writeAsBytesSync(pixels);
-        }
-      }
-    });
   });
 }

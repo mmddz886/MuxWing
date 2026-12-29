@@ -4,6 +4,9 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'compact_engine.dart';
+import 'mux.dart';
+import 'handoff.dart';
+import 'gateway.dart';
 
 final env = Platform.environment;
 final sep = Platform.pathSeparator;
@@ -152,6 +155,10 @@ bool wraps(List<String> args) {
 
 Future<void> run(List<String> args) async {
   final stock = env['SWITCHER_STOCK_CLI']!;
+  final shared = env.containsKey('MUXWING_PORT');
+  if (shared && args.contains('app-server') && !wraps(args)) {
+    throw const FormatException();
+  }
   if (FileSystemEntity.identicalSync(stock, Platform.resolvedExecutable)) {
     throw StateError('recursive CLI');
   }
@@ -159,9 +166,12 @@ Future<void> run(List<String> args) async {
       {...env, 'CODEX_CLI_PATH': stock, 'CODEX_APP_RUNTIME_CLI_PATH': stock}
         ..removeWhere(
           (k, v) =>
-              k.startsWith('SWITCHER_COMPACT_') || k == 'SWITCHER_STOCK_CLI',
+              k.startsWith('MUXWING_') ||
+              k.startsWith('SWITCHER_COMPACT_') ||
+              k == 'SWITCHER_STOCK_CLI',
         );
   Future<void> direct() async {
+    if (shared && wraps(args)) throw const FormatException();
     final p = await Process.start(
       stock,
       args,
@@ -202,18 +212,71 @@ Future<void> run(List<String> args) async {
   } catch (_) {
     return direct();
   }
-  final resume = env['SWITCHER_COMPACT_RESUME'] == '1';
+  MuxRouter? router;
+  ThreadGateway? gateway;
+  late CompactEngine engine;
+  void write(IOSink sink, Packet msg) =>
+      sink.add(utf8.encode('${jsonEncode(msg)}\n'));
+  final custom = <String>[];
+  if (shared) {
+    final channel = MuxChannel(
+      int.parse(env['MUXWING_PORT']!),
+      env['MUXWING_TOKEN']!,
+    );
+    final manifest = await channel.request('routes');
+    final Packet routes = manifest['routes'];
+    final summaryEnv = Map<String, String>.of(childEnv);
+    router = MuxRouter(
+      routes,
+      manifest['official'] == true,
+      channel,
+      (m) => engine.fromClient(m),
+      (m) => write(stdout, m),
+      flushClient: stdout.flush,
+      storage: root,
+      refreshing: manifest['refreshing'] == true,
+      summarize: manifest['handoff'] == true
+          ? (site, model, text) => isolatedSummary(
+              stock,
+              summaryEnv,
+              site,
+              routes[site],
+              model,
+              text,
+            )
+          : null,
+      compacting: (id) => engine.plans.containsKey(id),
+    );
+    gateway = await ThreadGateway.start(router);
+    for (final id in routes.keys) {
+      final key = 'SWITCHER_${id.toUpperCase()}';
+      final port = gateway.server.port;
+      childEnv[key] = gateway.credentials[id]!;
+      custom.addAll([
+        '-c',
+        'model_providers.$id={name="MuxWing API",base_url="http://127.0.0.1:$port/v1",wire_api="responses",env_key="$key",requires_openai_auth=false,supports_websockets=false}',
+      ]);
+    }
+    custom.addAll(['-c', 'model_provider="${router.primary}"']);
+  }
+  final enabled =
+      router == null || router.routes.values.any((r) => r['compact'] != null);
+  final resume = router == null
+      ? env['SWITCHER_COMPACT_RESUME'] == '1'
+      : router.routes.values.any((r) => r['compact']?['resume'] == true);
   final options = [
     ...args,
-    '-c',
-    'features.hooks=true',
-    // Preserve the provider ID (history), route and credentials. The literal
-    // name OpenAI selects remote compaction v2, which requires a special item.
-    '-c',
-    'model_providers.OpenAI.name="Switcher API"',
-    for (final event in CompactEngine.events(resume)) ...[
+    ...custom,
+    if (enabled) ...[
       '-c',
-      'hooks.$event=[{hooks=[{type="command",command=${jsonEncode(command)},timeout=${event == 'PreModelRequest' ? 45 : 30}}]}]',
+      'features.hooks=true',
+      // Preserve the provider ID (history), route and credentials. The literal
+      // name OpenAI selects remote compaction v2, which requires a special item.
+      if (!shared) ...['-c', 'model_providers.OpenAI.name="Switcher API"'],
+      for (final event in CompactEngine.events(resume)) ...[
+        '-c',
+        'hooks.$event=[{hooks=[{type="command",command=${jsonEncode(command)},timeout=${event == 'PreModelRequest' ? 45 : 30}}]}]',
+      ],
     ],
   ];
   final p = await Process.start(
@@ -223,10 +286,10 @@ Future<void> run(List<String> args) async {
     includeParentEnvironment: false,
   );
   final clock = Stopwatch()..start();
-  late CompactEngine engine;
   bool stopped = false;
   Timer? pending;
   void publish() {
+    if (!enabled) return;
     pending?.cancel();
     pending = null;
     try {
@@ -235,17 +298,24 @@ Future<void> run(List<String> args) async {
         'ready': engine.ready && !stopped,
         'updated': DateTime.now().millisecondsSinceEpoch,
         'threshold': limit,
+        if (shared) 'shared': true,
         'threads': {
           for (final e in engine.counters.entries)
-            e.key: {
-              'count': e.value.count,
-              'compactions': e.value.total,
-              'phase': engine.plans.containsKey(e.key)
-                  ? 'compacting'
-                  : engine.errors.contains(e.key)
-                  ? 'error'
-                  : 'idle',
-            },
+            if (!shared || engine.limitFor(e.key) != null)
+              e.key: {
+                if (shared) ...{
+                  'threshold': engine.limitFor(e.key),
+                  'provider': router?.bindings[e.key],
+                },
+                'updated': e.value.updated,
+                'count': e.value.count,
+                'compactions': e.value.total,
+                'phase': engine.plans.containsKey(e.key)
+                    ? 'compacting'
+                    : engine.errors.contains(e.key)
+                    ? 'error'
+                    : 'idle',
+              },
         },
       });
     } on FileSystemException {
@@ -319,11 +389,11 @@ Future<void> run(List<String> args) async {
     }());
   }
 
-  void write(IOSink sink, Packet msg) =>
-      sink.add(utf8.encode('${jsonEncode(msg)}\n'));
   engine = CompactEngine(
+    enabled: enabled,
+    policy: router?.options,
     server: (m) => write(p.stdin, m),
-    client: (m) => write(stdout, m),
+    client: router?.fromServer ?? (m) => write(stdout, m),
     command: command,
     threshold: limit,
     resume: resume,
@@ -336,14 +406,12 @@ Future<void> run(List<String> args) async {
     },
   );
   publish();
-  final heartbeat = Timer.periodic(
-    const Duration(seconds: 2),
-    (_) => publish(),
-  );
-  final timeout = Timer.periodic(
-    const Duration(milliseconds: 250),
-    (_) => engine.tick(),
-  );
+  final heartbeat = !enabled
+      ? null
+      : Timer.periodic(const Duration(seconds: 2), (_) => publish());
+  final timeout = !enabled
+      ? null
+      : Timer.periodic(const Duration(milliseconds: 250), (_) => engine.tick());
   listener.listen((s) => handle(s, key, engine));
   void feed(String line, bool fromClient) {
     final sink = fromClient ? p.stdin : stdout;
@@ -351,16 +419,29 @@ Future<void> run(List<String> args) async {
       final packet = jsonDecode(line);
       if (packet is Packet) {
         if (fromClient) {
-          engine.fromClient(packet);
+          if (router != null) {
+            router.fromClient(packet);
+          } else {
+            engine.fromClient(packet);
+          }
         } else {
           engine.fromServer(packet);
         }
         return;
       }
     } catch (_) {
+      if (shared) {
+        stderr.writeln('MuxWing protocol mismatch. Stopping shared session.');
+        p.kill();
+        return;
+      }
       // Do not replay a turn after a protocol failure.
       engine.disable();
       if (!fromClient || line.contains('"turn/start"')) return;
+    }
+    if (shared) {
+      p.kill();
+      return;
     }
     sink.add(utf8.encode('$line\n'));
   }
@@ -385,11 +466,12 @@ Future<void> run(List<String> args) async {
       .forEach((l) => feed(l, false));
   final code = await p.exitCode;
   stopped = true;
-  heartbeat.cancel();
-  timeout.cancel();
+  heartbeat?.cancel();
+  timeout?.cancel();
   publish();
   unawaited(incoming.cancel());
   await listener.close();
+  await gateway?.stop();
   try {
     ipc.deleteSync(recursive: true);
   } catch (_) {}

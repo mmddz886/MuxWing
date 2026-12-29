@@ -10,7 +10,6 @@ struct Failure: LocalizedError {
 
 struct CompactOptions: Codable, Equatable {
     let threshold: Int
-    let overlay: Bool
     let resume: Bool
 }
 
@@ -30,7 +29,7 @@ struct Profile: Identifiable, Codable, Equatable {
     var isXingchi: Bool { id == Self.xingchiID }
     var usesOriginalKey: Bool { isXingchi && keyID == nil && endpoint == Self.example.endpoint }
     var hasCredential: Bool { keyID != nil || usesOriginalKey }
-    var needsBridge: Bool { !responses || !model.isEmpty }
+    var needsBridge: Bool { !responses }
     var effectiveModel: String { model.isEmpty ? Self.standardModel : model }
     var host: String { URL(string: endpoint)?.host(percentEncoded: false) ?? endpoint }
     var apiName: String { responses ? "Responses" : "Chat Completions" }

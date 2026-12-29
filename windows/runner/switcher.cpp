@@ -1,5 +1,4 @@
 #include "switcher.h"
-#include "compact_strip.h"
 #include "panel_motion.h"
 #include <utility>
 
@@ -131,7 +130,7 @@ bool TrayIcon(HWND hwnd, DWORD action) {
   icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
   icon.uCallbackMessage = kTray;
   icon.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
-  wcscpy_s(icon.szTip, L"MDCSwitcher");
+  wcscpy_s(icon.szTip, L"MuxWing");
   return Shell_NotifyIconW(action, &icon) != FALSE;
 }
 
@@ -165,25 +164,16 @@ void RegisterSwitcher(HWND hwnd, Channel* channel, PanelMotion* motion) {
                                        std::unique_ptr<flutter::MethodResult<V>> reply) {
     const auto& method = call.method_name();
     const auto& args = std::get<Map>(*call.arguments());
-    if (method == "compactFront") {
-      DWORD foreground = 0;
-      GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
-      return reply->Success(V(static_cast<int64_t>(foreground)));
-    } else if (method == "compactStrip") {
-      if (args.count(V("pid"))) {
-        SetCompactStrip(static_cast<DWORD>(args.at(V("pid")).LongValue()),
-                        static_cast<int>(args.at(V("width")).LongValue()),
-                        std::get<Bytes>(args.at(V("pixels"))));
-      } else {
-        SetCompactStrip(0,0,{});
-      }
-    } else if (method == "panel") {
+    if (method == "panel") {
       const auto flag = [&args](const char* key) {
         const auto it = args.find(V(key));
         return it != args.end() && std::get<bool>(it->second);
       };
       motion->Expand(flag("open"), flag("immediate"), flag("trace"), std::move(reply));
       return;
+    } else if (method == "reveal") {
+      ShowWindow(hwnd, SW_RESTORE);
+      SetForegroundWindow(hwnd);
     } else if (method == "hide") {
       ShowWindow(hwnd, SW_HIDE);
     } else if (method == "exit") {

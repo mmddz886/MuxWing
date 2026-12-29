@@ -10,12 +10,19 @@ class LocalBridge {
   final token = uuid() + uuid();
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 30);
   String get url => 'http://127.0.0.1:${server.port}/v1';
-  LocalBridge._(this.server, this.profile, this._key);
-  static Future<LocalBridge> start(Profile profile, String key) async {
+  final Set<String>? allowed;
+  final bool _v1;
+  LocalBridge._(this.server, this.profile, this._key, this.allowed, this._v1);
+  static Future<LocalBridge> start(
+    Profile profile,
+    String key, {
+    Set<String>? allowed,
+    bool v1 = false,
+  }) async {
     final p = profile.checked();
     final secret = validKey(key);
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final bridge = LocalBridge._(server, p, secret);
+    final bridge = LocalBridge._(server, p, secret, allowed, v1);
     server.listen(bridge.handle);
     return bridge;
   }
@@ -59,6 +66,18 @@ class LocalBridge {
         fail(404);
         return;
       }
+      if (route == 'models' && allowed != null) {
+        sink.headers.contentType = ContentType.json;
+        sink.write(
+          jsonEncode({
+            'object': 'list',
+            'data': [
+              for (final id in allowed!) {'id': id, 'object': 'model'},
+            ],
+          }),
+        );
+        return;
+      }
       final codec = ChatAdapter();
       List<int>? content;
       if (route != 'models') {
@@ -66,7 +85,10 @@ class LocalBridge {
           final Json body = jsonDecode(
             await bounded(request, 64 * 1024 * 1024),
           );
-          if (profile.model.isNotEmpty) body['model'] = profile.model;
+          if (allowed != null && !allowed!.contains(body['model'])) {
+            fail(400);
+            return;
+          }
           content = utf8.encode(
             jsonEncode(profile.responses ? body : codec.encode(body)),
           );
@@ -77,7 +99,7 @@ class LocalBridge {
       }
       final req = await client.openUrl(
         request.method,
-        Uri.parse('${profile.url}/$route'),
+        Uri.parse('${profile.url}${_v1 ? "/v1" : ""}/$route'),
       );
       req.followRedirects = false;
       req.headers.set('authorization', 'Bearer $_key');

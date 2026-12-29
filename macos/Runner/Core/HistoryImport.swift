@@ -198,6 +198,8 @@ enum HistoryImport {
         guard !(dst.path + "/").hasPrefix(src.path + "/"), !(src.path + "/").hasPrefix(dst.path + "/") else {
             throw Failure("导入来源与目标不能重叠。")
         }
+        try HistoryClear.checkVersions(src)
+        try HistoryClear.checkVersions(dst)
         let incoming = try scan(src.appendingPathComponent("sessions"))
         guard !incoming.isEmpty else { throw Failure("此来源没有可导入的本地会话。仅支持未归档的 Codex 本地聊天。") }
         let sessions = dst.appendingPathComponent("sessions")

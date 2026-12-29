@@ -76,9 +76,11 @@ extension Layout {
     private(set) var windows: [UUID: Launcher] = [:]
     private(set) var legacyOwner: UUID?
     let original: Launcher
+    let shared: Launcher
     init(layout: Layout) {
         base = layout
         original = Launcher(layout)
+        shared = Launcher(Layout(root: layout.root.appendingPathComponent("MuxWingShared", isDirectory: true)))
     }
     func restore(_ profiles: [Profile]) throws {
         if FileManager.default.fileExists(atPath: base.legacyMarker.path) {
@@ -99,7 +101,7 @@ extension Layout {
             windows[id] = (id == legacyOwner ? original : Launcher(base.window(id)))
         }
     }
-    var servingCount: Int { windows.values.filter(\.isServing).count }
+    var servingCount: Int { windows.values.filter(\.isServing).count + (shared.running() == nil ? 0 : 1) }
     func poll() -> [UUID: LaunchRecord] {
         var active: [UUID: LaunchRecord] = [:]
         for (id, client) in windows {

@@ -19,7 +19,7 @@ struct XingchiConfig {
             let parts = line.split(separator: "=", maxSplits: 1).map { $0.trimmingCharacters(in: .whitespaces) }
             guard parts.count == 2 else { continue }
             let name = parts[0]
-            guard (section.isEmpty && ["model", "model_provider"].contains(name)) ||
+            guard (section.isEmpty && ["model", "model_provider", "model_catalog_json"].contains(name)) ||
                 (section == "[model_providers.OpenAI]" &&
                     ["base_url", "model_catalog_url", "env_key", "supports_websockets"].contains(name))
             else { continue }
@@ -33,7 +33,7 @@ struct XingchiConfig {
         model = current
     }
 
-    func updated(profile: Profile, base: URL) throws -> String {
+    func updated(profile: Profile, base: URL, catalogPath: String) throws -> String {
         let profile = try profile.validated()
         let url = try Profile.normalizedEndpoint(base.absoluteString)
         guard profile.needsBridge ? (base.scheme == "http" && base.host == "127.0.0.1" && base.port != nil && base.path == "/v1")
@@ -47,9 +47,12 @@ struct XingchiConfig {
         if profile.effectiveModel != model { set("model", "\"\(profile.effectiveModel)\"") }
         if endpoint != url {
             set("base_url", "\"\(url)\"")
-            set("model_catalog_url", "\"\(url)/models\"")
             set("supports_websockets", url == Profile.example.endpoint ? "true" : "false")
         }
+        if let index = fields["model_catalog_url"] { next[index] = "" }
+        let setting = try RuntimeConfig.catalogSetting(catalogPath)
+        if let index = fields["model_catalog_json"] { next[index] = setting }
+        else { next.insert(setting, at: 0) }
         return next.joined(separator: "\n")
     }
 

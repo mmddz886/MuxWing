@@ -205,7 +205,10 @@ class HistoryPlan {
       rows.keys.every((k) => rows[k] == other.rows[k]);
   Future<String?> clear(Future<void> Function() idle) async {
     await idle();
-    if (files.isEmpty && rows.values.every((v) => v == 0)) return null;
+    if (files.isEmpty && rows.values.every((v) => v == 0)) {
+      if (!same(HistoryPlan.preview(id, home))) throw changed;
+      return null;
+    }
     final locks = <RandomAccessFile>[];
     final moved = <String, String>{};
     Database? db;
@@ -345,8 +348,8 @@ Future<String> importSessions(
       path.isWithin(dst, src)) {
     throw '导入来源与目标不能重叠。';
   }
-  checkPath(src);
-  checkPath(dst);
+  stores(src);
+  stores(dst);
   final candidates = rollouts(src).entries
       .where(
         (e) =>

@@ -1,11 +1,12 @@
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
-import 'package:md_codex_switcher/model.dart';
-import 'package:md_codex_switcher/connection.dart';
-import 'package:md_codex_switcher/bridge.dart';
-import 'package:md_codex_switcher/windows.dart';
-import 'package:md_codex_switcher/history.dart';
+import 'package:muxwing/model.dart';
+import 'package:muxwing/connection.dart';
+import 'package:muxwing/catalog.dart';
+import 'package:muxwing/bridge.dart';
+import 'package:muxwing/windows.dart';
+import 'package:muxwing/history.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as path;
 import 'package:sqlite3/sqlite3.dart';
@@ -109,6 +110,48 @@ void main() {
     }
     expect(fixtures, isEmpty);
   });
+  test('仅展示服务商返回的型号，原生选项来自本机，忽略服务端额外字段', () async {
+    final server = await serve((r) async {
+      r.response.write(
+        '{"data":[{"id":"native","base_instructions":"unsafe"},"native","bad id"]}',
+      );
+      await r.response.close();
+    });
+    final ids = await ConnectionCheck().models(base(server), 'dummy');
+    expect(ids, ['native']);
+    final bundled = jsonEncode({
+      'models': [
+        {
+          'slug': 'native',
+          'visibility': 'list',
+          'supported_reasoning_levels': ['low', 'high'],
+          'upgrade': 'missing',
+          'base_instructions': 'trusted',
+        },
+        {'slug': 'missing', 'visibility': 'list'},
+      ],
+    });
+    final single = ModelCatalog.build(ids, 'missing', bundled);
+    expect(single.selected, 'native');
+    final row = (jsonDecode(single.json)['models'] as List).single;
+    expect(row['supported_reasoning_levels'], ['low', 'high']);
+    expect(row['base_instructions'], 'trusted');
+    expect(row.containsKey('upgrade'), isFalse);
+    final multi = ModelCatalog.build(
+      ['custom/v1', 'native', 'custom/v1'],
+      'native',
+      bundled,
+    );
+    expect(multi.selected, 'native');
+    final rows = jsonDecode(multi.json)['models'] as List;
+    expect(rows.map((r) => r['slug']), ['custom/v1', 'native']);
+    expect(rows.first['supported_reasoning_levels'], isEmpty);
+    expect(rows.first['base_instructions'], isEmpty);
+    expect(
+      () => ModelCatalog.build(['invalid id'], 'native', bundled),
+      throwsA(contains('没有可用模型')),
+    );
+  });
   test('空列表、无效内容及带错误的响应均不算连接成功', () async {
     final fixtures = [
       '{"data":[]}',
@@ -148,12 +191,12 @@ void main() {
     });
   }
   for (final responses in [true, false]) {
-    test('固定模型转接 responses=$responses', () async {
+    test('转接保留客户端选择的模型 responses=$responses', () async {
       final server = await serve((r) async {
         expect(r.uri.path, responses ? '/responses' : '/chat/completions');
         expect(r.headers.value('authorization'), 'Bearer dummy');
         final data = jsonDecode(await utf8.decoder.bind(r).join());
-        expect(data['model'], 'test-id');
+        expect(data['model'], 'selected');
         if (responses) {
           r.response.headers.contentType = ContentType('text', 'event-stream');
           r.response.write(
@@ -176,7 +219,7 @@ void main() {
       await denied.drain<void>();
       final req = await client.postUrl(Uri.parse('${bridge.url}/responses'));
       req.headers.set('authorization', 'Bearer ${bridge.token}');
-      req.write('{"model":"old","input":"test"}');
+      req.write('{"model":"selected","input":"test"}');
       final res = await req.close();
       expect(res.statusCode, 200);
       expect(
@@ -260,21 +303,200 @@ void main() {
     await other.save(next, p.id, 'fake-new');
     expect((await other.readKeys()).length, 1);
     expect(await other.resolve(next, ''), 'fake-new');
+    final history = File(path.join(other.home(p.id), 'history.jsonl'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('preserved');
     await other.call('delete', {'id': p.id});
+    expect(history.readAsStringSync(), 'preserved');
     expect(await other.readKeys(), isEmpty);
+  });
+  test('批量清理仅限 API 窗口，拒绝订阅和混合请求，不保留上次计划', () async {
+    final host = WindowsHost(
+      [],
+      directory: temp().path,
+      platform: (m, a) async {
+        if (m == 'inspect') return {'occupied': false};
+        throw m;
+      },
+    );
+    await host.call('load', {});
+    final p = profile('https://example.com');
+    host.entries[p.id] = p;
+    final chat = File(path.join(host.home(p.id), 'history.jsonl'))
+      ..createSync(recursive: true)
+      ..writeAsStringSync('keep');
+    Future<dynamic> preview(List<String> ids) =>
+        host.call('preview', {'ids': ids});
+    for (final id in [official, sharedWindow, uuid()]) {
+      expect(await preview([p.id]), contains(p.name));
+      await expectLater(preview([id]), throwsA(contains('API 配置')));
+      expect(await host.call('clear', {}), isEmpty);
+      await expectLater(preview([p.id, id]), throwsA(contains('API 配置')));
+      expect(await host.call('clear', {}), isEmpty);
+      for (final method in ['previewDelete', 'delete']) {
+        await expectLater(
+          host.call(method, {'id': id}),
+          throwsA(contains('配置已变化')),
+        );
+      }
+    }
+    await preview([p.id]);
+    host.entries.clear();
+    await expectLater(host.call('clear', {}), throwsA(contains('API 配置')));
+    expect(chat.readAsStringSync(), 'keep');
+  });
+
+  test('批量核对聊天后每个配置独立校验，订阅和未确认的窗口不可删除', () async {
+    final host = WindowsHost(
+      [],
+      directory: temp().path,
+      platform: (m, a) async {
+        if (m == 'inspect') return {'occupied': false};
+        if (m == 'encrypt' || m == 'decrypt') return a['data'];
+        throw m;
+      },
+    );
+    await host.call('load', {});
+    final ids = <String>[];
+    final chats = <File>[];
+    for (final name in ['甲', '乙', '丙', '保留']) {
+      final p = Profile.from({
+        ...profile('https://example.com').toJson(),
+        'name': name,
+      });
+      await host.save(p, p.id, 'demo-key');
+      ids.add(p.id);
+      chats.add(
+        File(
+            path.join(
+              host.home(p.id),
+              'sessions',
+              'rollout-2026-${uuid()}.jsonl',
+            ),
+          )
+          ..createSync(recursive: true)
+          ..writeAsStringSync(name),
+      );
+    }
+    Future<dynamic> check(List<String> batch) =>
+        host.call('previewDelete', {'ids': batch});
+    for (final bad in [official, sharedWindow, ids.first, uuid()]) {
+      await expectLater(check([ids.first, bad]), throwsA(contains('配置已变化')));
+    }
+    final batch = ids.take(3).toList();
+    final denied = await check(batch);
+    await expectLater(
+      host.call('delete', {'id': ids.last, 'chatToken': denied['token']}),
+      throwsA(contains('重新核对')),
+    );
+    final plan = await check(batch);
+    expect(plan['count'], 3);
+    Future<dynamic> remove(int i) =>
+        host.call('delete', {'id': ids[i], 'chatToken': plan['token']});
+    chats[1].writeAsStringSync('已变化的记录');
+    await remove(0);
+    await expectLater(remove(1), throwsA(changed));
+    await remove(2);
+    await expectLater(remove(1), throwsA(contains('重新核对')));
+    expect(chats.map((f) => f.existsSync()), [false, true, false, true]);
+    expect(host.entries.keys, [ids[1], ids.last]);
+    expect(await host.readKeys(), hasLength(2));
+  });
+  test('删除配置时只清理已核对的窗口，拒绝错配、占用、记录变化及重复请求', () async {
+    var occupied = false;
+    final host = WindowsHost(
+      [],
+      directory: temp().path,
+      platform: (m, a) async {
+        if (m == 'inspect') return {'occupied': occupied};
+        if (m == 'encrypt' || m == 'decrypt') return a['data'];
+        throw m;
+      },
+    );
+    await host.call('load', {});
+    final p = profile('https://example.com');
+    final other = Profile.from({...p.toJson(), 'id': uuid(), 'name': '保留'});
+    for (final item in [p, other]) {
+      await host.save(item, item.id, 'demo-key');
+    }
+    File record(String id) =>
+        File(
+            path.join(
+              host.home(id),
+              'archived_sessions',
+              'rollout-2026-${uuid()}.jsonl',
+            ),
+          )
+          ..createSync(recursive: true)
+          ..writeAsStringSync('sample');
+    final kept = record(other.id), shared = record(sharedWindow);
+    Future<Json> preview(int count) async {
+      final plan = await host.call('previewDelete', {'id': p.id});
+      expect(plan['count'], count);
+      return {'id': p.id, 'chatToken': plan['token']};
+    }
+
+    final empty = await preview(0);
+    final chat = record(p.id);
+    await expectLater(host.call('delete', empty), throwsA(changed));
+    final mismatch = await preview(1);
+    await expectLater(
+      host.call('delete', {...mismatch, 'id': other.id}),
+      throwsA(contains('重新核对')),
+    );
+    await expectLater(host.call('delete', mismatch), throwsA(contains('重新核对')));
+    final busy = await preview(1);
+    occupied = true;
+    await expectLater(host.call('delete', busy), throwsA(contains('退出')));
+    occupied = false;
+    final changedPlan = await preview(1);
+    chat.writeAsStringSync('modified chat');
+    await expectLater(host.call('delete', changedPlan), throwsA(changed));
+    expect(host.entries, hasLength(2));
+    expect(await host.readKeys(), hasLength(2));
+    expect(chat.existsSync(), isTrue);
+    final project = File(path.join(host.home(p.id), 'config.toml'))
+      ..writeAsStringSync('keep');
+    final String folder = await host.call('delete', await preview(1));
+    expect(chat.existsSync(), isFalse);
+    expect(
+      File(
+        path.join(folder, 'archived_sessions', path.basename(chat.path)),
+      ).readAsStringSync(),
+      'modified chat',
+    );
+    expect(host.entries.keys, [other.id]);
+    expect(await host.readKeys(), hasLength(1));
+    expect(project.readAsStringSync(), 'keep');
+    expect(kept.existsSync(), isTrue);
+    expect(shared.existsSync(), isTrue);
   });
   test('只更新托管提供商，保留项目设置', () {
     final p = profile('https://test.example.com');
     final cfg = renderConfig(
       p,
-      'http://127.0.0.1:1122/v1',
-      'model = "old"\n[model_providers.OpenAI]\nbase_url = "old"\n[projects.local]\ntrust_level = "trusted"',
+      p.url,
+      'model_catalog_json = "old.json"\nmodel = "old"\n[model_providers.OpenAI]\nbase_url = "old"\n[projects.local]\ntrust_level = "trusted"',
+      model: 'new-id',
+      catalogPath: r'C:\user data\switcher-models.json',
     );
     expect(cfg, contains('[projects.local]'));
-    expect(cfg, contains('test-id'));
+    expect(p.bridge, isFalse);
+    expect(cfg, contains('model = "new-id"'));
+    expect(
+      cfg,
+      contains(r'model_catalog_json = "C:\\user data\\switcher-models.json"'),
+    );
+    expect(cfg, isNot(contains('test-id')));
     expect(cfg, isNot(contains('old')));
     expect(
-      () => renderConfig(p, 'https://untrusted.invalid', ''),
+      () => renderConfig(
+        p,
+        'https://untrusted.invalid',
+        '',
+        model: 'new-id',
+        catalogPath: 'demo.json',
+      ),
       throwsA(isA<String>()),
     );
   });

@@ -113,8 +113,8 @@ void PanelMotion::Reflow(bool center) {
   positioning_ = true;
   const Metrics m(window_);
   const auto& layout = m.layout;
-  const int height = std::min(static_cast<int>(m.work.bottom - m.work.top),
-                              layout.Pixels(584) + m.decoration_height);
+  const int height = layout.Height(584, m.work.bottom - m.work.top,
+                                   m.decoration_height);
   const int top = center ? m.work.top + (m.work.bottom - m.work.top - height) / 2
                          : std::clamp(m.rect.top, m.work.top, m.work.bottom - height);
   const int x = center ? layout.left + (layout.right - layout.left -

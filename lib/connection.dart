@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'catalog.dart';
 import 'model.dart';
 
 Future<String> bounded(Stream<List<int>> stream, int limit) async {
@@ -13,11 +14,22 @@ Future<String> bounded(Stream<List<int>> stream, int limit) async {
 }
 
 class ConnectionCheck {
+  String? resolvedBase;
+  bool accessDenied = false;
   final client = HttpClient()..connectionTimeout = const Duration(seconds: 20);
   void stop() => client.close(force: true);
   Future<String> run(String address, String key) async {
+    final ids = await models(address, key);
+    return '连接成功，已获取 ${ids.length} 个模型。';
+  }
+
+  Future<List<String>> models(
+    String address,
+    String key, {
+    bool allowEmpty = false,
+  }) async {
     try {
-      return await _run(endpoint(address), validKey(key)).timeout(
+      return await _run(endpoint(address), validKey(key), allowEmpty).timeout(
         const Duration(seconds: 40),
         onTimeout: () => throw '连接超时，请检查端点和网络。',
       );
@@ -37,7 +49,7 @@ class ConnectionCheck {
     return null;
   }
 
-  Future<String> _run(String address, String key) async {
+  Future<List<String>> _run(String address, String key, bool allowEmpty) async {
     final routes = [
       '/models',
       if (Uri.parse(address).path.isEmpty) '/v1/models',
@@ -55,6 +67,7 @@ class ConnectionCheck {
       }
       if (code >= 300 && code < 400) throw '已阻止重定向，请直接填写最终 API 地址。';
       if (code < 200 || code >= 400) {
+        accessDenied = code == 401 || code == 403;
         throw switch (code) {
           401 => '密钥验证失败（HTTP 401），请核对 API Key。',
           403 => '服务拒绝读取模型列表（HTTP 403），请检查 API Key 的访问权限。',
@@ -79,10 +92,13 @@ class ConnectionCheck {
       final models = rows
           .map(_modelId)
           .whereType<String>()
-          .where((id) => id.isNotEmpty)
+          .where(modelIdPattern.hasMatch)
           .toSet();
-      if (models.isEmpty) throw '已连接，但没有获取到有效模型。请检查模型列表权限。';
-      return '连接成功，已获取 ${models.length} 个模型。';
+      if (models.isEmpty && !(allowEmpty && rows.isEmpty)) {
+        throw '已连接，但没有获取到有效模型。请检查模型列表权限。';
+      }
+      resolvedBase = route == '/v1/models' ? '$address/v1' : address;
+      return models.toList();
     }
     throw '未找到可用的模型列表，请核对 API 端点。';
   }

@@ -1,7 +1,7 @@
-name: md_codex_switcher
-description: MDCSwitcher for macOS and Windows
+name: muxwing
+description: MuxWing for macOS and Windows
 publish_to: none
-version: 1.0.0
+version: 2.0.0
 environment:
   sdk: ^3.12.0
 dependencies:

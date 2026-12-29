@@ -67,16 +67,20 @@ enum HistoryClear {
                      nanos: info.st_mtimespec.tv_nsec)
     }
 
-    private static func inventory(_ target: ChatLocation) throws -> Plan {
-        guard !target.occupied else { throw blocked }
-        let home = target.home
-        var plan = Plan(target: target)
-        guard try check(home, directory: true) != nil else { return plan }
+    static func checkVersions(_ home: URL) throws {
+        guard try check(home, directory: true) != nil else { return }
         for file in try fm.contentsOfDirectory(atPath: home.path) {
             if file.range(of: #"^(state|thread_history|turn_metadata|goals|queue)_[0-9]+\.sqlite$"#,
                           options: .regularExpression) != nil,
                 !databases.contains(where: { $0.0 + ".sqlite" == file }) { throw unsafe }
         }
+    }
+    private static func inventory(_ target: ChatLocation) throws -> Plan {
+        guard !target.occupied else { throw blocked }
+        let home = target.home
+        var plan = Plan(target: target)
+        guard try check(home, directory: true) != nil else { return plan }
+        try checkVersions(home)
         for (name, _) in databases {
             let base = home.appendingPathComponent(name + ".sqlite")
             if try check(base) != nil { plan.stores.append(name) }
@@ -187,7 +191,10 @@ enum HistoryClear {
     // One transaction per client. An interrupted operation leaves its private
     // recovery folder in the client's home, outside the active session trees.
     static func clear(_ approved: Plan, recycle: (URL) throws -> Void) throws -> URL? {
-        if approved.empty { return nil }
+        if approved.empty {
+            guard try preview(approved.target).empty else { throw changed }
+            return nil
+        }
         let target = approved.target
         let home = target.home
         var fresh = try inventory(target)

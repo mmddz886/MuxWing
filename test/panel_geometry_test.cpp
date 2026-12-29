@@ -60,6 +60,10 @@ int main() {
   assert(motion.duration == 0.205);
   int cases = 0;
   for (const int dpi : {96, 120, 144, 168, 192, 216, 240, 288}) {
+    const Layout scaled{0, 1920, 16, dpi};
+    const int decoration = scaled.Pixels(38);
+    assert(scaled.Height(584, 2160, decoration) == scaled.Pixels(584) + decoration);
+    assert(scaled.Height(584, 480, decoration) == 480);
     for (const int hz : {60, 75, 90, 120, 144, 165, 240}) {
       for (const int width : {1024, 1280, 1366, 1920, 2560, 3840}) {
         const Layout layout{-width, 0, dpi / 6, dpi};

@@ -29,8 +29,9 @@
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
 		FA000000000000000000000B /* Host.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB000000000000000000000B /* Host.swift */; };
 		FA000000000000000000000C /* PanelMotion.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB000000000000000000000C /* PanelMotion.swift */; };
+		FA000000000000000000000E /* SwitchConsentPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB000000000000000000000E /* SwitchConsentPanel.swift */; };
+		FA000000000000000000000F /* HandoffPDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB000000000000000000000F /* HandoffPDF.swift */; };
 		FA000000000000000000000D /* DockClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB000000000000000000000D /* DockClient.swift */; };
-		FA000000000000000000000E /* CompactPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB000000000000000000000E /* CompactPanel.swift */; };
 		FA000000000000000000000A /* Windows.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB000000000000000000000A /* Windows.swift */; };
 		FA0000000000000000000009 /* ShortcutSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0000000000000000000009 /* ShortcutSettings.swift */; };
 		FA0000000000000000000008 /* Runtime.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0000000000000000000008 /* Runtime.swift */; };
@@ -80,7 +81,7 @@
 		331C80D7294CF71000263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		333000ED22D3DE5D00554162 /* Warnings.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Warnings.xcconfig; sourceTree = "<group>"; };
 		335BBD1A22A9A15E00E9071D /* GeneratedPluginRegistrant.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = GeneratedPluginRegistrant.swift; sourceTree = "<group>"; };
-		33CC10ED2044A3C60003C045 /* MDCSwitcher.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "MDCSwitcher.app"; sourceTree = BUILT_PRODUCTS_DIR; };
+		33CC10ED2044A3C60003C045 /* MuxWing.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = "MuxWing.app"; sourceTree = BUILT_PRODUCTS_DIR; };
 		33CC10F02044A3C60003C045 /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		33CC10F22044A3C60003C045 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; name = Assets.xcassets; path = Runner/Assets.xcassets; sourceTree = "<group>"; };
 		33CC10F52044A3C60003C045 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/MainMenu.xib; sourceTree = "<group>"; };
@@ -88,8 +89,9 @@
 		33CC11122044BFA00003C045 /* MainFlutterWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainFlutterWindow.swift; sourceTree = "<group>"; };
 		FB000000000000000000000B /* Host.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Host.swift; sourceTree = "<group>"; };
 		FB000000000000000000000C /* PanelMotion.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/PanelMotion.swift; sourceTree = "<group>"; };
+		FB000000000000000000000E /* SwitchConsentPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/SwitchConsentPanel.swift; sourceTree = "<group>"; };
+		FB000000000000000000000F /* HandoffPDF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/HandoffPDF.swift; sourceTree = "<group>"; };
 		FB000000000000000000000D /* DockClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/DockClient.swift; sourceTree = "<group>"; };
-		FB000000000000000000000E /* CompactPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/CompactPanel.swift; sourceTree = "<group>"; };
 		FB000000000000000000000A /* Windows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/Windows.swift; sourceTree = "<group>"; };
 		FB0000000000000000000009 /* ShortcutSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ShortcutSettings.swift; sourceTree = "<group>"; };
 		FB0000000000000000000008 /* Runtime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/Runtime.swift; sourceTree = "<group>"; };
@@ -164,7 +166,7 @@
 		33CC10EE2044A3C60003C045 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				33CC10ED2044A3C60003C045 /* MDCSwitcher.app */,
+				33CC10ED2044A3C60003C045 /* MuxWing.app */,
 				331C80D5294CF71000263BE5 /* RunnerTests.xctest */,
 			);
 			name = Products;
@@ -200,8 +202,9 @@
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
 				FB000000000000000000000B /* Host.swift */,
 				FB000000000000000000000C /* PanelMotion.swift */,
+				FB000000000000000000000E /* SwitchConsentPanel.swift */,
+				FB000000000000000000000F /* HandoffPDF.swift */,
 				FB000000000000000000000D /* DockClient.swift */,
-				FB000000000000000000000E /* CompactPanel.swift */,
 				FB000000000000000000000A /* Windows.swift */,
 				FB0000000000000000000009 /* ShortcutSettings.swift */,
 				FB0000000000000000000008 /* Runtime.swift */,
@@ -269,7 +272,7 @@
 				78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */,
 			);
 			productName = Runner;
-			productReference = 33CC10ED2044A3C60003C045 /* MDCSwitcher.app */;
+			productReference = 33CC10ED2044A3C60003C045 /* MuxWing.app */;
 			productType = "com.apple.product-type.application";
 		};
 /* End PBXNativeTarget section */
@@ -402,8 +405,9 @@
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
 				FA000000000000000000000B /* Host.swift in Sources */,
 				FA000000000000000000000C /* PanelMotion.swift in Sources */,
+				FA000000000000000000000E /* SwitchConsentPanel.swift in Sources */,
+				FA000000000000000000000F /* HandoffPDF.swift in Sources */,
 				FA000000000000000000000D /* DockClient.swift in Sources */,
-				FA000000000000000000000E /* CompactPanel.swift in Sources */,
 				FA000000000000000000000A /* Windows.swift in Sources */,
 				FA0000000000000000000009 /* ShortcutSettings.swift in Sources */,
 				FA0000000000000000000008 /* Runtime.swift in Sources */,
@@ -458,7 +462,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.bike.chatgptSwitcher.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MDCSwitcher.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MDCSwitcher";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MuxWing.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MuxWing";
 			};
 			name = Debug;
 		};
@@ -472,7 +476,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.bike.chatgptSwitcher.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MDCSwitcher.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MDCSwitcher";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MuxWing.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MuxWing";
 			};
 			name = Release;
 		};
@@ -486,7 +490,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.bike.chatgptSwitcher.RunnerTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SWIFT_VERSION = 5.0;
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MDCSwitcher.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MDCSwitcher";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MuxWing.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/MuxWing";
 			};
 			name = Profile;
 		};
