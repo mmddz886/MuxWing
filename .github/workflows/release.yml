@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version from pubspec.yaml (for example 2.0.0)'
+        description: 'Version from pubspec.yaml (for example 2.1.0)'
         required: true
         type: string
   push:
@@ -25,8 +25,14 @@ jobs:
         include:
           - os: macos-15
             package: MuxWing-macOS
+            files: |
+              dist/MuxWing-macOS.dmg
+              dist/MuxWing-macOS.zip
           - os: windows-2022
             package: MuxWing-Windows-x64
+            files: |
+              dist/MuxWing-Windows-x64-Setup.exe
+              dist/MuxWing-Windows-x64.zip
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -44,17 +50,21 @@ jobs:
         with:
           channel: stable
           flutter-version: '3.44.9'
+      - uses: actions/setup-python@v5
+        if: runner.os == 'macOS'
+        with:
+          python-version: '3.12'
       - name: Test and package macOS
         if: runner.os == 'macOS'
         run: bash build_macos.sh
       - name: Test and package Windows x64
         if: runner.os == 'Windows'
-        shell: cmd
-        run: call build_windows.cmd
+        shell: pwsh
+        run: ./packaging/windows/ci.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.package }}
-          path: dist/${{ matrix.package }}.zip
+          path: ${{ matrix.files }}
           if-no-files-found: error
           compression-level: 0
 
@@ -69,14 +79,16 @@ jobs:
         with:
           pattern: MuxWing-*
           merge-multiple: true
-      - name: Verify archives and create checksums
+      - name: Verify packages and create checksums
         run: |
+          test "$(tail -c 512 MuxWing-macOS.dmg | head -c 4)" = koly
+          test "$(head -c 2 MuxWing-Windows-x64-Setup.exe)" = MZ
           unzip -tq MuxWing-macOS.zip
-          unzip -tq MuxWing-Windows-x64.zip
           unzip -Z1 MuxWing-macOS.zip | grep -Fx 'MuxWing.app/Contents/MacOS/MuxWing'
+          unzip -tq MuxWing-Windows-x64.zip
           unzip -Z1 MuxWing-Windows-x64.zip | tr '\\' '/' | grep -Fx 'MuxWing.exe'
-          sha256sum MuxWing-macOS.zip MuxWing-Windows-x64.zip > SHA256SUMS.txt
-      - name: Publish both packages for the tested commit
+          sha256sum MuxWing-macOS.dmg MuxWing-macOS.zip MuxWing-Windows-x64-Setup.exe MuxWing-Windows-x64.zip > SHA256SUMS.txt
+      - name: Publish packages for the tested commit
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -96,21 +108,23 @@ jobs:
             args=(--target "$GITHUB_SHA")
           fi
           gh release create "$VERSION" "${args[@]}" --title "MuxWing $VERSION" \
-            MuxWing-macOS.zip MuxWing-Windows-x64.zip SHA256SUMS.txt \
+            MuxWing-macOS.dmg MuxWing-macOS.zip MuxWing-Windows-x64-Setup.exe MuxWing-Windows-x64.zip SHA256SUMS.txt \
             --notes-file - <<'NOTES'
-          MuxWing 是原 MDCSwitcher 的新名称。请先安装官方 Codex 桌面客户端。
+          使用 MuxWing 前，请先安装官方 Codex 桌面客户端。
 
-          ## 本版更新
+          ## 主要功能
 
-          - 聚合订阅（测试版）支持在同一个窗口选择官方和第三方模型。第三方 API 可在原聊天中切换，官方与第三方之间可带摘要新建聊天。
-          - 按配置筛选并勾选模型，独立窗口和聚合订阅共用选择。支持拖动排序和批量删除配置，默认保留聊天记录。
-          - 在主页统一设置自动压缩与续跑。官方订阅不受影响。
+          - 聚合订阅支持在同一个窗口选择官方和第三方模型。第三方 API 可在原聊天中切换，官方与第三方之间可带摘要新建聊天。
+          - 在「工具」中自定义分组、拖动排序、测试 API 速度、查看用量和备份配置。备份包含已保存的 API Key，建议设置密码加密。
+          - 主页统一管理 API 会话的自动压缩与续跑。通过 macOS 菜单栏或 Windows 系统托盘可快速打开配置、切换窗口。
 
           ## 下载与安装
 
-          - **macOS 14 及以上** 下载 MuxWing-macOS.zip，解压后将应用放入“应用程序”。应用采用本地签名，未经 Apple 公证。内置压缩助手适用于 Apple 芯片。
-          - **Windows x64** 下载 MuxWing-Windows-x64.zip，完整解压后运行 MuxWing.exe，保留同目录的 DLL 和 data 文件夹。
-          - **校验文件** SHA256SUMS.txt 包含两个压缩包的 SHA-256 摘要。
+          - **macOS 14 及以上** 打开 MuxWing-macOS.dmg，把 MuxWing 拖到右侧“应用程序”文件夹，从“应用程序”启动。应用采用本地签名，未经 Apple 公证。内置压缩助手适用于 Apple 芯片。
+          - **macOS 压缩版** 解压 MuxWing-macOS.zip，把 MuxWing.app 拖进“应用程序”。与 DMG 包含相同的应用，任选一种即可。
+          - **Windows x64 安装版** 运行 MuxWing-Windows-x64-Setup.exe，按提示安装到当前用户。安装包未签名。
+          - **Windows x64 免安装版** 完整解压 MuxWing-Windows-x64.zip 后运行 MuxWing.exe，保留同目录的 DLL 和 data 文件夹。
+          - **校验文件** SHA256SUMS.txt 包含以上四个文件的 SHA-256 摘要。
 
-          升级前请先退出旧版切换器。使用第三方 API 前请确认服务商可信，并阅读 README 中的本地数据说明。
+          关闭主窗口后，MuxWing 会继续在后台运行。使用聚合订阅或协议转接时请保持 MuxWing 运行。使用第三方 API 前请确认服务商可信，并阅读 README 中的本地数据说明。
           NOTES

@@ -4,7 +4,7 @@ import 'dart:math';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 
-const channel = MethodChannel('switcher');
+const channel = MethodChannel('muxwing');
 const standardModel = 'gpt-6.3-astra';
 const official = 'official';
 const sharedWindow = 'muxwing';
@@ -87,10 +87,23 @@ String endpoint(String raw) {
 class CompactOptions {
   final int threshold;
   final bool resume;
-  const CompactOptions({this.threshold = 90, this.resume = false});
-  factory CompactOptions.from(Map m) =>
-      CompactOptions(threshold: m['threshold'], resume: m['resume']);
-  Json toJson() => {'threshold': threshold, 'resume': resume};
+  // Preserve the Windows 1.0.0 display preference across backup and restore.
+  final bool? overlay;
+  const CompactOptions({
+    this.threshold = 90,
+    this.resume = false,
+    this.overlay,
+  });
+  factory CompactOptions.from(Map m) => CompactOptions(
+    threshold: m['threshold'],
+    resume: m['resume'],
+    overlay: m['overlay'] is bool ? m['overlay'] : null,
+  );
+  Json toJson() => {
+    'threshold': threshold,
+    'resume': resume,
+    if (overlay != null) 'overlay': overlay,
+  };
 }
 
 class Profile {

@@ -62,8 +62,8 @@ requires_openai_auth=false
 ''')
     env = {key:os.environ[key] for key in ('PATH','LANG','TMPDIR','SYSTEMROOT','TEMP','TMP') if key in os.environ}
     env.update(HOME=str(root),USERPROFILE=str(root),CODEX_HOME=str(root),
-               SWITCHER_STOCK_CLI=str(Path(sys.argv[2]).resolve()),SWITCHER_COMPACT_LIMIT='2',
-               SWITCHER_COMPACT_RUN='isolated',SWITCHER_COMPACT_RESUME='1' if tools else '0',
+               MUXWING_STOCK_CLI=str(Path(sys.argv[2]).resolve()),MUXWING_COMPACT_LIMIT='2',
+               MUXWING_COMPACT_RUN='isolated',MUXWING_COMPACT_RESUME='1' if tools else '0',
                HTTPS_PROXY='http://127.0.0.1:1',NO_PROXY='127.0.0.1,localhost')
     official = '--official' in sys.argv
     if official:
@@ -97,11 +97,11 @@ requires_openai_auth=false
             if match(obj):return obj
         raise RuntimeError('CLI exited or timed out')
     try:
-        send('initialize',{'clientInfo':{'name':'switcher_probe','version':'1'}},1)
+        send('initialize',{'clientInfo':{'name':'muxwing_probe','version':'1'}},1)
         wait(lambda o:o.get('id')==1)
         send('initialized',{})
         if official:
-            assert not (root/'.codex'/'switcher-compact').exists()
+            assert not (root/'.codex'/'muxwing-compact').exists()
             assert not requests
             print('PASS: unwrapped CLI in mock official home')
             return
@@ -120,7 +120,7 @@ requires_openai_auth=false
             send('turn/start',{'threadId':t,'input':[{'type':'text','text':'test'}]},i+3)
             wait(lambda o:o.get('id')==i+3)
             assert wait(lambda o:o.get('method')=='turn/completed')['params']['turn']['status']=='completed'
-        state=json.loads((root/'switcher-compact'/(t+'.json')).read_text())
+        state=json.loads((root/'muxwing-compact'/(t+'.json')).read_text())
         print('count',state['count'],'compactions',state['compactions'])
         assert len(blocked)==int(repeat)
         assert state['count']==1+int(repeat) and state['compactions']==1 and len(requests)==4+int(repeat)

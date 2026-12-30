@@ -1,0 +1,597 @@
+import 'dart:io';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:muxwing/main.dart';
+import 'package:muxwing/model.dart';
+import 'package:muxwing/profile_backup.dart';
+
+String tempRoot() {
+  final root = Directory.systemTemp.createTempSync().resolveSymbolicLinksSync();
+  addTearDown(() => Directory(root).deleteSync(recursive: true));
+  return root;
+}
+
+Profile sample(
+  String name, {
+  String url = 'https://example.invalid/v1',
+  bool responses = true,
+}) => Profile(
+  id: uuid(),
+  name: name,
+  revision: uuid(),
+  keyID: uuid(),
+  url: url,
+  responses: responses,
+  icon: '🌱',
+);
+
+Finder groupRow(String name) =>
+    find.descendant(of: find.byType(ExpansionTile), matching: find.text(name));
+
+Future<void> drag(
+  WidgetTester t,
+  Finder start,
+  Finder end, {
+  double dy = 0,
+}) async {
+  final a = t.getCenter(start);
+  final b = t.getCenter(end) + Offset(0, dy);
+  final g = await t.startGesture(a, kind: PointerDeviceKind.mouse);
+  for (var step = 1; step <= 12; step++) {
+    await g.moveTo(Offset.lerp(a, b, step / 12)!);
+    await t.pump(const Duration(milliseconds: 16));
+  }
+  await g.up();
+  await t.pumpAndSettle();
+  expect(t.takeException(), isNull);
+}
+
+void main() {
+  final original = sample('开发');
+  testWidgets('工具菜单在按钮下方居中，重复点击、Esc 和点击外部均可关闭', (t) async {
+    t.view.devicePixelRatio = 2;
+    t.view.physicalSize = const Size(1032, 1168);
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    await t.pumpWidget(
+      MuxWing((m, a) async {
+        if (m == 'load') {
+          return {
+            'profiles': [original.toJson()],
+          };
+        }
+        if (m == 'poll') return {};
+        return null;
+      }, fixedStage: true),
+    );
+    await t.pumpAndSettle();
+    final trigger = find.byTooltip('配置工具');
+    final items = find.byType(MenuItemButton);
+    Future<void> toggle() async {
+      await t.tap(trigger);
+      await t.pumpAndSettle();
+    }
+
+    final button = t.getRect(trigger);
+    await toggle();
+    expect(items, findsNWidgets(4));
+    expect(t.getTopLeft(items.first).dy, greaterThan(button.bottom));
+    expect(t.getCenter(items.first).dx, closeTo(button.center.dx, 1));
+    expect(t.getRect(trigger), button);
+    await toggle();
+    expect(items, findsNothing);
+    await toggle();
+    await t.sendKeyEvent(LogicalKeyboardKey.escape);
+    await t.pumpAndSettle();
+    expect(items, findsNothing);
+    await toggle();
+    await t.tap(find.text('新增配置'));
+    await t.pumpAndSettle();
+    expect(items, findsNothing);
+    expect(find.byTooltip('关闭面板'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('筛选无结果时提示居中填充列表区域，不产生多余滚动', (t) async {
+    t.view.devicePixelRatio = 2;
+    t.view.physicalSize = const Size(1032, 1168);
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final root = tempRoot();
+    (Organizer()..load(root)).save(root, {}, groups: ['研发', '写作', '个人']);
+    await t.pumpWidget(
+      MuxWing((m, a) async {
+        if (m == 'load') {
+          return {
+            'profiles': [original.toJson()],
+            'compressionRoot': root,
+          };
+        }
+        if (m == 'poll') return {};
+        return null;
+      }),
+    );
+    await t.pumpAndSettle();
+    final tabs = [
+      for (final name in ['全部', '研发', '写作', '个人'])
+        t.getRect(find.widgetWithText(InkWell, name).first),
+    ];
+    for (final tab in tabs) {
+      expect(tab.size, tabs.first.size);
+      expect(tab.center.dy, t.getCenter(find.text('API 配置')).dy);
+    }
+    await t.tap(find.text('写作'));
+    await t.pumpAndSettle();
+    for (final height in [1168.0, 1024.0]) {
+      t.view.physicalSize = Size(1032, height);
+      await t.pumpAndSettle();
+      final message = find.text('没有匹配的配置');
+      final center = t.getCenter(message);
+      final viewport = t.getRect(find.byType(CustomScrollView).first);
+      final header = t.getRect(
+        find
+            .ancestor(of: find.text('API 配置'), matching: find.byType(Row))
+            .first,
+      );
+      expect(tabs.last.right, closeTo(header.right - 2, .5));
+      expect(center.dx, closeTo(viewport.center.dx, .5));
+      expect(center.dy, closeTo((header.bottom + viewport.bottom) / 2, .5));
+      expect(Scrollable.of(t.element(message)).position.maxScrollExtent, 0);
+    }
+    await t.tap(find.text('全部'));
+    await t.pumpAndSettle();
+    expect(find.byTooltip('编辑开发').hitTestable(), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('分组直接切换，窄窗口放大字体时保留搜索和长分组名', (t) async {
+    t.view.physicalSize = const Size(645, 730);
+    t.view.devicePixelRatio = 1.25;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final dispatcher = t.binding.platformDispatcher;
+    dispatcher.textScaleFactorTestValue = 1.25;
+    dispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(dispatcher.clearTextScaleFactorTestValue);
+    addTearDown(dispatcher.clearPlatformBrightnessTestValue);
+    final root = tempRoot();
+    final list = [for (var i = 0; i < 6; i++) sample('开发$i')];
+    const longName = '这是一个测试分组名称较长时显示的项目';
+    (Organizer()..load(root)).save(root, {
+      for (var i = 0; i < 4; i++) list[i].id: ProfileTag(group: 'G$i'),
+      list[4].id: const ProfileTag(group: longName),
+      list[5].id: const ProfileTag(paused: true),
+    });
+    final file = File('$root/profile-groups.json');
+    final before = file.readAsBytesSync();
+    await t.pumpWidget(
+      MuxWing((m, a) async {
+        if (m == 'load') {
+          return {
+            'profiles': list.map((e) => e.toJson()).toList(),
+            'compressionRoot': root,
+          };
+        }
+        if (m == 'poll') return {};
+        return null;
+      }),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(String text) async {
+      await t.tap(find.text(text).hitTestable());
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    }
+
+    await t.enterText(find.byType(TextField), '开发4');
+    await tap('另 2 组');
+    await tap(longName);
+    expect(find.byTooltip(longName).hitTestable(), findsOneWidget);
+    expect(find.byTooltip('编辑开发4'), findsOneWidget);
+    await tap('G0');
+    expect(find.text('没有匹配的配置'), findsOneWidget);
+    await t.enterText(find.byType(TextField), '');
+    await tap('G1');
+    expect(find.byTooltip('编辑开发1'), findsOneWidget);
+    expect(find.byTooltip('编辑开发4'), findsNothing);
+    await tap('全部');
+    expect(find.byTooltip('编辑开发4'), findsOneWidget);
+    expect(find.byTooltip('编辑开发5'), findsOneWidget);
+    expect(file.readAsBytesSync(), before);
+    await t.tap(find.byTooltip('配置工具'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('配置分组'));
+    await t.pumpAndSettle();
+    expect(find.text('配置分组'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('无分组时隐藏筛选，创建首组后显示，删除最后一组后保留全部配置', (t) async {
+    t.view.physicalSize = const Size(913, 584);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final root = tempRoot();
+    final list = [original, sample('个人'), sample('写作')];
+    final calls = <String>[];
+    await t.pumpWidget(
+      MuxWing((m, a) async {
+        calls.add(m);
+        if (m == 'load') {
+          return {
+            'profiles': [for (final p in list) p.toJson()],
+            'compressionRoot': root,
+          };
+        }
+        if (m == 'poll') return {};
+        return null;
+      }, fixedStage: true),
+    );
+    await t.pumpAndSettle();
+    Future<void> tap(Finder target) async {
+      await t.tap(target.hitTestable());
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+    }
+
+    Future<void> save(String name) async {
+      await t.enterText(find.byType(TextFormField), name);
+      await t.pump();
+      await tap(find.text('保存'));
+    }
+
+    for (final s in ['全部', '收藏', '已停用', '未分组']) {
+      expect(find.text(s), findsNothing);
+    }
+    await tap(find.byTooltip('配置工具'));
+    await tap(find.text('配置分组'));
+    await tap(find.text('新建分组'));
+    final input = find.descendant(
+      of: find.byType(TextFormField),
+      matching: find.byType(TextField),
+    );
+    final decoration = t.widget<TextField>(input).decoration!;
+    expect(decoration.enabledBorder, isA<OutlineInputBorder>());
+    expect(decoration.focusedBorder, isA<OutlineInputBorder>());
+    expect(decoration.focusedErrorBorder, isA<OutlineInputBorder>());
+    expect(decoration.suffixText, '0/40');
+    await t.enterText(input, '项目🌱');
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(input).decoration!.suffixText, '3/40');
+    await save('  项目  ');
+    expect((Organizer()..load(root)).names, ['项目']);
+    expect(find.text('全部'), findsOneWidget);
+    expect(find.text('拖动配置到这里'), findsOneWidget);
+    await tap(find.text('新建分组'));
+    await t.enterText(find.byType(TextFormField), '项目');
+    await t.pumpAndSettle();
+    expect(find.text('已有同名分组。'), findsOneWidget);
+    await tap(find.text('取消'));
+    await tap(find.text('项目'));
+    expect(find.text('没有匹配的配置'), findsOneWidget);
+    expect(find.byType(Checkbox), findsNothing);
+    expect(find.text('移动到分组'), findsNothing);
+    await drag(t, groupRow('开发'), find.text('拖动配置到这里'));
+    await drag(t, groupRow('个人'), groupRow('开发'), dy: 8);
+    expect(find.byTooltip('编辑开发'), findsOneWidget);
+    expect(find.byTooltip('编辑写作'), findsNothing);
+    await tap(find.byTooltip('重命名分组'));
+    expect(t.widget<TextField>(input).decoration!.suffixText, '2/40');
+    await save('工作');
+    final org = Organizer()..load(root);
+    expect(org.names, ['工作']);
+    expect(org[original.id].group, '工作');
+    expect(org[list[1].id].group, '工作');
+    expect(find.byTooltip('编辑写作'), findsNothing);
+    await tap(find.byTooltip('删除分组'));
+    await tap(find.text('取消'));
+    expect(find.text('工作'), findsOneWidget);
+    await tap(find.byTooltip('删除分组'));
+    await tap(find.text('删除分组'));
+    org.load(root);
+    expect(org.names, isEmpty);
+    expect(find.text('全部'), findsNothing);
+    for (final p in list) {
+      expect(org[p.id].group, isEmpty);
+      expect(find.byTooltip('编辑${p.name}'), findsOneWidget);
+    }
+    expect(find.text('工作'), findsNothing);
+    expect(calls, isNot(contains('delete')));
+    expect(calls, isNot(contains('save')));
+    expect(calls, isNot(contains('resolve')));
+    await t.pumpWidget(const SizedBox());
+  });
+  testWidgets('Windows 鼠标调整组序、组内顺序、跨组插入、移出和右键菜单', (t) async {
+    t.view.physicalSize = const Size(913, 584);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final root = tempRoot();
+    final list = [original, sample('写作'), sample('日常')];
+    (Organizer()..load(root)).save(root, {
+      original.id: const ProfileTag(group: '办公', wanted: ['model']),
+      list[1].id: const ProfileTag(group: '办公'),
+      list[2].id: const ProfileTag(group: '个人'),
+    });
+    await t.pumpWidget(
+      MuxWing((m, a) async {
+        if (m == 'load') {
+          return {
+            'profiles': [for (final p in list) p.toJson()],
+            'compressionRoot': root,
+          };
+        }
+        if (m == 'poll') return {};
+        return null;
+      }, fixedStage: true),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('配置工具'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('配置分组'));
+    await t.pumpAndSettle();
+    final restored = Organizer();
+    await drag(t, find.text('办公  ·  2'), find.text('个人  ·  1'));
+    restored.load(root);
+    expect(restored.names, ['个人', '办公']);
+    expect(
+      t.getCenter(find.text('个人')).dx,
+      lessThan(t.getCenter(find.text('办公')).dx),
+    );
+    await drag(t, groupRow('开发'), groupRow('写作'), dy: 8);
+    expect(restored.orderedProfiles(root, list), [list[1], original, list[2]]);
+    await drag(t, groupRow('日常'), groupRow('开发'), dy: -8);
+    restored.load(root);
+    expect(restored[list[2].id].group, '办公');
+    expect(restored.orderedProfiles(root, list), [list[1], list[2], original]);
+    await drag(t, groupRow('开发'), find.text('未分组  ·  0'));
+    restored.load(root);
+    expect(restored[original.id].group, isEmpty);
+    expect(restored[original.id].wanted, ['model']);
+    await t.tap(
+      groupRow('开发'),
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    await t.pumpAndSettle();
+    expect(find.text('复制配置（不含密钥）'), findsOneWidget);
+    await t.tap(find.text('移到「个人」'));
+    await t.pumpAndSettle();
+    restored.load(root);
+    expect(restored[original.id].group, '个人');
+    await t.tap(find.text('个人  ·  1'));
+    await t.pumpAndSettle();
+    expect(groupRow('开发'), findsNothing);
+    await drag(t, groupRow('日常'), find.text('个人  ·  1'));
+    restored.load(root);
+    expect(restored[list.last.id].group, '个人');
+    expect(find.text('个人  ·  2'), findsOneWidget);
+    expect(groupRow('日常'), findsNothing);
+    await t.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+
+  testWidgets('拖到分组面板边缘，鼠标不动时持续滚动并落在松手位置', (t) async {
+    t.view.physicalSize = const Size(913, 584);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final root = tempRoot();
+    final list = [for (var i = 0; i < 22; i++) sample('配置$i')];
+    await t.pumpWidget(
+      MuxWing((m, a) async {
+        if (m == 'load') {
+          return {
+            'compressionRoot': root,
+            'profiles': [for (final p in list) p.toJson()],
+          };
+        }
+        if (m == 'poll') return {};
+        return null;
+      }, fixedStage: true),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('配置工具'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('配置分组'));
+    await t.pumpAndSettle();
+    final start = t.getCenter(groupRow('配置0'));
+    final scroll = find
+        .ancestor(of: groupRow('配置0'), matching: find.byType(CustomScrollView))
+        .first;
+    final end = Offset(start.dx, t.getBottomLeft(scroll).dy - 4);
+    final drag = await t.startGesture(start, kind: PointerDeviceKind.mouse);
+    await drag.moveTo(Offset.lerp(start, end, .5)!);
+    await t.pump();
+    await drag.moveTo(end);
+    for (var i = 0; i < 120; i++) {
+      await t.pump(const Duration(milliseconds: 40));
+    }
+    await drag.up();
+    await t.pumpAndSettle();
+    expect(groupRow('配置21').hitTestable(), findsOneWidget);
+    expect(Organizer().orderedProfiles(root, list).last, list.first);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('备份列表四项同屏，长地址单行显示，整行和勾选框可独立操作', (t) async {
+    t.view.devicePixelRatio = 1.25;
+    t.view.physicalSize = const Size(1141, 730);
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final root = tempRoot();
+    final list = [
+      for (var i = 0; i < 4; i++)
+        sample(
+          '开发环境$i',
+          url: 'https://demo$i.example.com/${'long-path/' * 8}v1',
+        ),
+    ];
+    await t.pumpWidget(
+      MuxWing((m, a) async {
+        if (m == 'load') {
+          return {
+            'profiles': [for (final p in list) p.toJson()],
+            'compressionRoot': root,
+          };
+        }
+        if (m == 'poll') return {};
+        if (m == 'resolve') fail('列表展示不应读取密钥');
+        return null;
+      }, fixedStage: true),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('配置工具'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('备份与恢复'));
+    await t.pumpAndSettle();
+    final boxes = find.byType(Checkbox);
+    expect(boxes.hitTestable(), findsNWidgets(4));
+    final column = t.getCenter(boxes.first).dx;
+    for (final (i, p) in list.indexed) {
+      final address = find.text(p.url);
+      expect(t.widget<Text>(address).maxLines, 1);
+      expect(find.byTooltip(p.url), findsOneWidget);
+      expect(t.getCenter(boxes.at(i)).dx, column);
+      expect(t.getCenter(address).dx, lessThan(column));
+    }
+    expect(find.text('已选 4 / 4'), findsOneWidget);
+    await t.tap(find.text(list.last.url));
+    await t.pumpAndSettle();
+    expect(find.text('已选 3 / 4'), findsOneWidget);
+    expect(t.widget<Checkbox>(boxes.last).value, isFalse);
+    await t.tap(boxes.last);
+    await t.pumpAndSettle();
+    expect(find.text('已选 4 / 4'), findsOneWidget);
+    await t.tap(find.text('取消全选'));
+    await t.pumpAndSettle();
+    expect(find.text('已选 0 / 4'), findsOneWidget);
+    expect(
+      t.widget<TextButton>(find.widgetWithText(TextButton, '导出所选配置')).onPressed,
+      isNull,
+    );
+    await t.pumpWidget(const SizedBox());
+  }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  testWidgets('恢复点先预览，跳过同名项，导入后不会覆盖恢复点', (t) async {
+    t.view.physicalSize = const Size(913, 612);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final root = tempRoot();
+    final extra = sample('恢复测试');
+    final source = ProfileBackup([
+      BackupRow(original, const ProfileTag()),
+      BackupRow(extra, const ProfileTag(group: '项目')),
+    ]);
+    final bytes = await source.encode();
+    final file = File('$root/before-import.muxwing')..writeAsBytesSync(bytes);
+    final list = [original];
+    await t.pumpWidget(
+      MuxWing((m, a) async {
+        if (m == 'load') {
+          return {
+            'profiles': list.map((e) => e.toJson()).toList(),
+            'compressionRoot': root,
+          };
+        }
+        if (m == 'poll') return {};
+        if (m == 'restore') {
+          final row = (a['rows'] as List).single;
+          expect(row.containsKey('key'), isFalse);
+          list.add(Profile.from(row['profile']));
+        }
+        if (m == 'resolve') fail('恢复不应读取已有密钥');
+        return null;
+      }),
+    );
+    await t.pumpAndSettle();
+    await t.tap(find.byTooltip('配置工具'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('备份与恢复'));
+    await t.pumpAndSettle();
+    await t.runAsync(() async {
+      await t.tap(find.text('查看上次导入前的配置'));
+      for (var i = 0; i < 100 && find.text('恢复预览').evaluate().isEmpty; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await t.pump();
+      }
+    });
+    await t.pumpAndSettle();
+    expect(find.text('恢复预览'), findsOneWidget);
+    expect(find.text('可导入 1 条，另有 1 条因重名无法勾选'), findsOneWidget);
+    expect(find.text('同名 · 已跳过'), findsOneWidget);
+    expect(find.byType(Checkbox), findsOneWidget);
+    expect(find.text('已选 1 / 1'), findsOneWidget);
+    await t.tap(find.text('取消全选'));
+    await t.pumpAndSettle();
+    expect(find.text('已选 0 / 1'), findsOneWidget);
+    await t.tap(find.text('全选'));
+    await t.pumpAndSettle();
+    expect(find.text('已选 1 / 1'), findsOneWidget);
+    expect(list, [original]);
+    await t.tap(find.text('导入所选配置'));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.pump(const Duration(milliseconds: 400));
+    await t.tap(find.text('确认导入'));
+    await t.pumpAndSettle();
+    expect(list.length, 2);
+    expect(list.last.id, isNot(extra.id));
+    expect(list.last.hasKey, false);
+    expect((Organizer()..load(root))[list.last.id].group, '项目');
+    expect(file.readAsBytesSync(), bytes);
+    await t.pumpWidget(const SizedBox());
+  });
+  testWidgets('四个工具面板可打开，旧版组名直接筛选', (t) async {
+    t.view.physicalSize = const Size(913, 612);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.resetPhysicalSize);
+    addTearDown(t.view.resetDevicePixelRatio);
+    final root = tempRoot();
+    final list = [original, for (var i = 1; i <= 5; i++) sample('测试$i')];
+    File('$root/profile-groups.json').writeAsStringSync(
+      '{"${original.id}":{"group":"项目","favorite":true,"paused":true}}',
+    );
+    await t.pumpWidget(
+      MuxWing((m, a) async {
+        if (m == 'load') {
+          return {
+            'profiles': list.map((e) => e.toJson()).toList(),
+            'compressionRoot': root,
+          };
+        }
+        if (m == 'poll') return {};
+        if (m == 'desktopAvailable') return true;
+        return null;
+      }),
+    );
+    await t.pumpAndSettle();
+    for (final name in ['配置分组', '备份与恢复', 'API 测速', '用量统计']) {
+      await t.tap(find.byTooltip('配置工具'));
+      await t.pumpAndSettle();
+      await t.tap(find.text(name).last);
+      if (name == '用量统计') {
+        await t.pump();
+        await t.pump(const Duration(milliseconds: 400));
+        await t.pump(const Duration(milliseconds: 400));
+      } else {
+        await t.pumpAndSettle();
+      }
+      expect(find.text(name), findsOneWidget);
+      if (name == '配置分组') {
+        expect(find.byTooltip('取消收藏'), findsNothing);
+        expect(find.byTooltip('启用开发'), findsNothing);
+        expect(find.byTooltip('已停用'), findsNothing);
+        expect(find.byIcon(Icons.star_rounded), findsNothing);
+        await t.tap(find.text('项目'));
+        await t.pumpAndSettle();
+        expect(find.byTooltip('编辑测试1'), findsNothing);
+        expect(find.byTooltip('编辑开发'), findsOneWidget);
+      }
+      expect(t.takeException(), isNull);
+      await t.tap(find.byTooltip('关闭面板').last);
+      await t.pumpAndSettle();
+    }
+    await t.pumpWidget(const SizedBox());
+  });
+}

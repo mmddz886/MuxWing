@@ -212,7 +212,7 @@ class HistoryPlan {
     final locks = <RandomAccessFile>[];
     final moved = <String, String>{};
     Database? db;
-    final folder = path.join(home, 'ChatGPT 聊天记录-${uuid()}');
+    final folder = path.join(home, 'MuxWing 聊天记录-${uuid()}');
     try {
       final dir = Directory(path.join(home, 'thread-writer-locks'));
       checkPath(dir.path);
@@ -306,6 +306,12 @@ Future<void> stage(File file, String id, File target) async {
         rewrite = true;
       } else if (!meta) {
         throw const FormatException();
+      }
+      // Mark only copied usage, leaving the source and future turns untouched.
+      if (r['type'] == 'token_usage_record' ||
+          r['type'] == 'event_msg' && p['type'] == 'token_count') {
+        r['muxwing_imported'] = true;
+        rewrite = true;
       }
       if (r['type'] == 'event_msg' &&
           p['type'] == 'thread_settings_applied' &&

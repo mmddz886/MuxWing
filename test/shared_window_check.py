@@ -1,4 +1,4 @@
-"""Run with the compiled SwitcherCompact path and stock Codex CLI path.
+"""Run with the compiled MuxWingCompact path and stock Codex CLI path.
 Temporary home, synthetic prompts, no external keys, loopback test servers only.
 """
 import json
@@ -121,8 +121,8 @@ supports_websockets = false
 ''')
     env = {k: os.environ[k] for k in ('PATH','SystemRoot','WINDIR') if k in os.environ}
     env.update(OPENAI_API_KEY="", OPENAI_BASE_URL="", CODEX_API_KEY="", HOME=tmp, USERPROFILE=tmp, CODEX_HOME=tmp, MUXWING_TOKEN='local-test',
-               MUXWING_PORT=str(port), SWITCHER_STOCK_CLI=str(Path(sys.argv[2]).resolve()),
-               SWITCHER_COMPACT_RUN='mock', SWITCHER_COMPACT_LIMIT='90',
+               MUXWING_PORT=str(port), MUXWING_STOCK_CLI=str(Path(sys.argv[2]).resolve()),
+               MUXWING_COMPACT_RUN='mock', MUXWING_COMPACT_LIMIT='90',
                HTTP_PROXY='http://127.0.0.1:1', HTTPS_PROXY='http://127.0.0.1:1', NO_PROXY='127.0.0.1')
     if handoff and '--desktop' in sys.argv:
         # Exercise the official -> API direction without an account or an external endpoint.
@@ -274,7 +274,7 @@ supports_websockets = false
         if '--compact' in sys.argv:
             for i in range(2):
                 send(60+i, originals[0], a, model=other)
-            counts=json.loads((Path(tmp)/'switcher-compact'/(originals[0]+'.json')).read_text())
+            counts=json.loads((Path(tmp)/'muxwing-compact'/(originals[0]+'.json')).read_text())
             assert counts['compactions']==1 and counts['count']==1, counts
             assert len(calls)==7 and all(k==a for k,m in calls[4:]),calls
             print('PASS: threshold 2, one compaction and one follow-up.', flush=True)
@@ -339,7 +339,7 @@ supports_websockets = false
         # triggering a compression before the queued message at threshold 2.
         compacted = 0
         if '--compact' in sys.argv:
-            counter = Path(tmp)/'switcher-compact'/(tid+'.json')
+            counter = Path(tmp)/'muxwing-compact'/(tid+'.json')
             compacted = json.loads(counter.read_text())['compactions']
             assert compacted in (0, 1)
         assert calls[before:] == [(a, model)] * (1 + compacted), calls

@@ -212,7 +212,7 @@ enum HistoryClear {
                 guard flock(fd, LOCK_EX | LOCK_NB) == 0 else { throw blocked }
             }
         }
-        let folder = home.appendingPathComponent("ChatGPT 聊天记录-" + UUID().uuidString)
+        let folder = home.appendingPathComponent("MuxWing 聊天记录-" + UUID().uuidString)
         try fm.createDirectory(at: folder, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         var moved = [String]()
         do {

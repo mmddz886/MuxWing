@@ -27,7 +27,7 @@ void main() {
       keyID: uuid(),
     );
     await tester.pumpWidget(
-      Switcher((method, args) async {
+      MuxWing((method, args) async {
         if (method == 'load') {
           return {
             'profiles': [profile.toJson()],
@@ -80,7 +80,7 @@ void main() {
         ModelList(ids, false, ids.take(selected).toSet()),
       );
     }
-    final snapshot = File('${dir.path}/switcher-compact/status.json')
+    final snapshot = File('${dir.path}/muxwing-compact/status.json')
       ..createSync(recursive: true);
     void writeProgress() => snapshot.writeAsStringSync(
       jsonEncode({
@@ -114,7 +114,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: Switcher((method, args) async {
+        child: MuxWing((method, args) async {
           if (method == 'load') {
             return {
               'profiles': profiles.map((p) => p.toJson()).toList(),

@@ -13,7 +13,7 @@ extension Profile {
 @MainActor struct DockClient {
   static let shared = DockClient(
     cache: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
-      .appendingPathComponent("com.bike.chatgptSwitcher/DockClients.noindex", isDirectory: true))
+      .appendingPathComponent("com.bike.muxwing/DockClients.noindex", isDirectory: true))
   let cache: URL
 
   // The combined desktop app may declare the ChatGPT knot as its bundle
@@ -130,7 +130,7 @@ extension Profile {
     }
   }
 
-  // On relaunch the switcher may have outlived a previous client, or vice versa.
+  // On relaunch MuxWing may have outlived a previous client, or vice versa.
   func restore() {
     if let dirs = try? FileManager.default.contentsOfDirectory(
       at: cache, includingPropertiesForKeys: nil)

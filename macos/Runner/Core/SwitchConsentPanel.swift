@@ -87,7 +87,7 @@ struct SwitchConsentView: View {
   }
 }
 
-// Keep the switcher hidden. Only inspect window geometry while a decision is pending.
+// Keep MuxWing hidden. Only inspect window geometry while a decision is pending.
 @MainActor final class SwitchConsentPanel: NSPanel {
   private var pid: pid_t = 0
   private var target: CGWindowID = 0

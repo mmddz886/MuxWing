@@ -25,11 +25,11 @@ bool FlutterWindow::OnCreate() {
   }
   RegisterPlugins(flutter_controller_->engine());
   channel_ = std::make_unique<Channel>(flutter_controller_->engine()->messenger(),
-      "switcher", &flutter::StandardMethodCodec::GetInstance());
+      "muxwing", &flutter::StandardMethodCodec::GetInstance());
   const HWND child = flutter_controller_->view()->GetNativeWindow();
   SetChildContent(child);
   motion_.Attach(child);
-  RegisterSwitcher(GetHandle(), channel_.get(), &motion_);
+  RegisterMuxWing(GetHandle(), channel_.get(), &motion_, &tray_items_);
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
     this->Show();
@@ -63,7 +63,7 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   if (message == WM_DESTROY) TrayIcon(hwnd, NIM_DELETE);
   if (channel_) {
     if (message == kTray) {
-      TrayClick(hwnd, channel_.get(), lparam);
+      TrayClick(hwnd, channel_.get(), lparam, tray_items_);
       return 0;
     }
     if (message == kExit) {

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
+import 'package:muxwing/compact_storage.dart';
 import 'compact_engine.dart';
 import 'mux.dart';
 import 'handoff.dart';
@@ -42,7 +43,7 @@ String? toolFingerprint(Packet input) {
 }
 
 String hookCommand(String path) {
-  final args = [Platform.resolvedExecutable, '--switcher-hook', path];
+  final args = [Platform.resolvedExecutable, '--muxwing-hook', path];
   if (Platform.isWindows) {
     final quoted = args.map((a) => "'${a.replaceAll("'", "''")}'").join(' ');
     final script = '& $quoted; exit \$LASTEXITCODE';
@@ -153,8 +154,21 @@ bool wraps(List<String> args) {
   return true;
 }
 
+Map<String, String> cliEnvironment(Map<String, String> source, String stock) {
+  final shared = source.containsKey('MUXWING_PORT');
+  return {
+    ...source,
+    'CODEX_CLI_PATH': stock,
+    'CODEX_APP_RUNTIME_CLI_PATH': stock,
+  }..removeWhere((key, _) {
+    final name = key.toUpperCase();
+    if (name == 'MUXWING_PROVIDER_API_KEY') return shared;
+    return name.startsWith('MUXWING_');
+  });
+}
+
 Future<void> run(List<String> args) async {
-  final stock = env['SWITCHER_STOCK_CLI']!;
+  final stock = env['MUXWING_STOCK_CLI']!;
   final shared = env.containsKey('MUXWING_PORT');
   if (shared && args.contains('app-server') && !wraps(args)) {
     throw const FormatException();
@@ -162,14 +176,7 @@ Future<void> run(List<String> args) async {
   if (FileSystemEntity.identicalSync(stock, Platform.resolvedExecutable)) {
     throw StateError('recursive CLI');
   }
-  final childEnv =
-      {...env, 'CODEX_CLI_PATH': stock, 'CODEX_APP_RUNTIME_CLI_PATH': stock}
-        ..removeWhere(
-          (k, v) =>
-              k.startsWith('MUXWING_') ||
-              k.startsWith('SWITCHER_COMPACT_') ||
-              k == 'SWITCHER_STOCK_CLI',
-        );
+  final childEnv = cliEnvironment(env, stock);
   Future<void> direct() async {
     if (shared && wraps(args)) throw const FormatException();
     final p = await Process.start(
@@ -183,8 +190,8 @@ Future<void> run(List<String> args) async {
   }
 
   final home = env['CODEX_HOME'];
-  final run = env['SWITCHER_COMPACT_RUN'];
-  final limit = int.tryParse(env['SWITCHER_COMPACT_LIMIT'] ?? '') ?? 0;
+  final run = env['MUXWING_COMPACT_RUN'];
+  final limit = int.tryParse(env['MUXWING_COMPACT_LIMIT'] ?? '') ?? 0;
   if (!wraps(args) || home == null || run == null || limit < 2 || limit > 95) {
     return direct();
   }
@@ -194,17 +201,20 @@ Future<void> run(List<String> args) async {
       FileSystemEntity.identicalSync(home, '$user$sep.codex')) {
     return direct();
   }
-  final root = Directory('$home${sep}switcher-compact');
-  final status = File('${root.path}${sep}status.json');
-  File file(String t) => File('${root.path}$sep$t.json');
+  late final Directory root;
+  late final status = File('${root.path}${sep}status.json');
+  File file(String t) => compactFile(root, '$t.json');
   late ServerSocket listener;
   late Directory ipc;
   final key = nonce();
   late String command;
   try {
+    root = compactDirectory(home);
     root.createSync(recursive: true);
-    if (FileSystemEntity.isLinkSync(root.path)) return direct();
-    ipc = Directory.systemTemp.createTempSync('switcher-compact-');
+    if (FileSystemEntity.isLinkSync(root.path)) {
+      throw const FileSystemException('压缩数据目录异常。');
+    }
+    ipc = Directory.systemTemp.createTempSync('muxwing-compact-');
     listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
     final info = File('${ipc.path}${sep}channel.json');
     atomicWrite(info, {'key': key, 'port': listener.port});
@@ -249,7 +259,7 @@ Future<void> run(List<String> args) async {
     );
     gateway = await ThreadGateway.start(router);
     for (final id in routes.keys) {
-      final key = 'SWITCHER_${id.toUpperCase()}';
+      final key = 'MUXWING_${id.toUpperCase()}';
       final port = gateway.server.port;
       childEnv[key] = gateway.credentials[id]!;
       custom.addAll([
@@ -262,7 +272,7 @@ Future<void> run(List<String> args) async {
   final enabled =
       router == null || router.routes.values.any((r) => r['compact'] != null);
   final resume = router == null
-      ? env['SWITCHER_COMPACT_RESUME'] == '1'
+      ? env['MUXWING_COMPACT_RESUME'] == '1'
       : router.routes.values.any((r) => r['compact']?['resume'] == true);
   final options = [
     ...args,
@@ -272,7 +282,7 @@ Future<void> run(List<String> args) async {
       'features.hooks=true',
       // Preserve the provider ID (history), route and credentials. The literal
       // name OpenAI selects remote compaction v2, which requires a special item.
-      if (!shared) ...['-c', 'model_providers.OpenAI.name="Switcher API"'],
+      if (!shared) ...['-c', 'model_providers.OpenAI.name="MuxWing API"'],
       for (final event in CompactEngine.events(resume)) ...[
         '-c',
         'hooks.$event=[{hooks=[{type="command",command=${jsonEncode(command)},timeout=${event == 'PreModelRequest' ? 45 : 30}}]}]',
@@ -482,13 +492,13 @@ Future<void> run(List<String> args) async {
 
 Future<void> main(List<String> args) async {
   try {
-    if (args.length == 2 && args.first == '--switcher-hook') {
+    if (args.length == 2 && args.first == '--muxwing-hook') {
       await hook(args.last);
       return;
     }
     await run(args);
   } catch (_) {
-    stderr.writeln('Switcher compact helper failed.');
+    stderr.writeln('MuxWing compact helper failed.');
     exitCode = 1;
   }
 }

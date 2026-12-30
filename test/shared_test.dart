@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:muxwing/compatibility.dart';
+import 'package:muxwing/compact_storage.dart';
 import 'package:muxwing/compression.dart';
 import 'package:muxwing/model.dart';
 import 'package:muxwing/shared.dart';
@@ -10,6 +11,58 @@ import '../tool/mux.dart';
 import '../tool/gateway.dart';
 
 void main() {
+  test('新旧压缩目录并存时，逐条恢复旧聊天的最后路由，损坏时停止', () {
+    const a = 'mw_aaaaaaaaaaaaaaaaaaaaaaaa', b = 'mw_bbbbbbbbbbbbbbbbbbbbbbbb';
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final legacy = File('${dir.path}/switcher-compact/route-saved.json')
+      ..createSync(recursive: true)
+      ..writeAsStringSync(jsonEncode({'origin': a, 'provider': b}));
+    final current = Directory('${dir.path}/muxwing-compact')..createSync();
+    File('${current.path}/status.json').writeAsStringSync('{}');
+    String? resume() {
+      final out = <Json>[], replies = <Json>[];
+      final router = MuxRouter(
+        {
+          for (final name in [a, b])
+            name: {
+              'ids': ['m'],
+              'preferred': 'm',
+            },
+        },
+        false,
+        MuxChannel(0, ''),
+        out.add,
+        replies.add,
+        storage: compactDirectory(dir.path),
+      )..ready = true;
+      router.fromClient({
+        'id': 1,
+        'method': 'thread/resume',
+        'params': <String, dynamic>{'threadId': 'saved'},
+      });
+      router.fromServer({
+        'id': out.single['id'],
+        'result': {
+          'thread': {'id': 'saved', 'modelProvider': a, 'model': 'm'},
+        },
+      });
+      if (router.bindings['saved'] == null) {
+        expect(replies.single['error'], isNotNull);
+      }
+      return router.bindings['saved'];
+    }
+
+    expect(resume(), b);
+    File('${current.path}/another.json').writeAsStringSync('{}');
+    expect(resume(), b);
+    final recent = File('${current.path}/route-saved.json')
+      ..writeAsStringSync('bad');
+    expect(resume(), isNull);
+    recent.writeAsStringSync(jsonEncode({'origin': a, 'provider': a}));
+    expect(resume(), a);
+    expect(jsonDecode(legacy.readAsStringSync())['provider'], b);
+  });
   test('同名模型切站只在保存成功后显示目标，协作模式和外层模型一致', () async {
     const a = 'mw_aaaaaaaaaaaaaaaaaaaaaaaa';
     const b = 'mw_bbbbbbbbbbbbbbbbbbbbbbbb';

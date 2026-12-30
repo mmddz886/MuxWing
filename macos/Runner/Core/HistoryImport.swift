@@ -54,7 +54,7 @@ enum HistoryImport {
     }
 
     // Stream one JSONL record at a time. User messages and tool payloads are
-    // written byte-for-byte. Only typed provider fields in metadata are mapped.
+    // written byte-for-byte. Map provider metadata and mark copied usage.
     private static func stage(_ item: Rollout, to out: URL) throws -> Bool {
         let fd = open(item.url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard fd >= 0 else { throw Skip.invalid }
@@ -110,6 +110,10 @@ enum HistoryImport {
                     }
                     payload["thread_settings"] = settings
                 }
+                if kind == "token_usage_record" || (kind == "event_msg" && payload["type"] as? String == "token_count") {
+                    record["muxwing_imported"] = true
+                    changed = true
+                }
                 if kind == "response_item" || (kind == "event_msg" && payload["type"] as? String == "user_message") {
                     hasMessages = true
                 }
@@ -144,7 +148,7 @@ enum HistoryImport {
         var db: OpaquePointer?
         var moved: [URL] = []
         var success = false
-        let problem = Failure("无法更新切换器的索引。请先退出切换器启动的客户端，再尝试导入。")
+        let problem = Failure("无法更新 MuxWing 的索引。请先退出由 MuxWing 启动的客户端，再尝试导入。")
         defer {
             if !success {
                 for url in moved.reversed() { try? files.removeItem(at: url) }

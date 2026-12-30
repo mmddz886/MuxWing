@@ -15,6 +15,9 @@ import QuartzCore
     duration: CFTimeInterval = 0
   private var lastDisplayEvent: CFTimeInterval = 0
   private var expanding = false
+  private var applyingFrame = false
+  private(set) var fitsWindow = false
+  var onFitChanged: ((Bool) -> Void)?
   private var generation = 0
   var moving: Bool { link != nil }
   private let trace =
@@ -25,7 +28,43 @@ import QuartzCore
     self.stage = stage
     self.didFinish = didFinish
   }
+  // AppKit owns the frame during user resizing, tiling and full screen. Only
+  // the original compact window needs the extra, clipped drawer surface.
+  func syncWindowSize() {
+    guard !applyingFrame, let bounds = stage.superview?.bounds else { return }
+    let interrupted = moving
+    if interrupted {
+      link?.invalidate()
+      link = nil
+      generation += 1
+    }
+    let automaticWidth = expanding ? goal.width : PaneSize.list
+    let fit = window.styleMask.contains(.fullScreen) || bounds.width != automaticWidth
+      || (expanding && anchor == nil)
+    // Keep the compact-window anchor across zoom/full screen if the same
+    // drawer is still open when AppKit restores its original frame.
+    if !expanding { anchor = nil }
+    if fitsWindow != fit {
+      fitsWindow = fit
+      onFitChanged?(fit)
+    }
+    let width = fit ? bounds.width : PaneSize.fullWidth
+    let x = fit || !expanding ? 0 : bounds.width - width
+    let top = window.styleMask.contains(.fullScreen) ? 0 : PaneSize.titleBar
+    stage.frame = NSRect(x: x, y: 0, width: width, height: max(0, bounds.height - top))
+    if interrupted { didFinish(expanding) }
+  }
   func setExpanded(_ expanded: Bool, immediate: Bool = false) {
+    if fitsWindow || window.styleMask.contains(.fullScreen) {
+      expanding = expanded
+      syncWindowSize()
+      didFinish(expanded)
+      return
+    }
+    if !moving && expanded == expanding {
+      didFinish(expanded)
+      return
+    }
     if moving && expanded == expanding && !immediate { return }
     let interrupted = moving
     link?.invalidate()
@@ -115,7 +154,11 @@ import QuartzCore
   }
   private func convey(_ rect: CGRect, offset: CGFloat) {
     if stage.frame.origin.x != offset { stage.setFrameOrigin(NSPoint(x: offset, y: 0)) }
-    if window.frame != rect { window.setFrame(rect, display: true, animate: false) }
+    if window.frame != rect {
+      applyingFrame = true
+      window.setFrame(rect, display: true, animate: false)
+      applyingFrame = false
+    }
     if trace { samples.append((CACurrentMediaTime(), window.frame.width, stage.frame.width)) }
   }
   private func finish() {

@@ -82,7 +82,7 @@ void main() {
       if (method == 'load') {
         return {
           'profiles': [for (final p in profiles) p.toJson()],
-          'compressionRoot': dir.path,
+          'compressionRoot': dir.resolveSymbolicLinksSync(),
         };
       }
       if (method == 'poll') return {};
@@ -91,7 +91,7 @@ void main() {
     }
 
     Future<void> start() async {
-      await tester.pumpWidget(Switcher(host, fixedStage: true));
+      await tester.pumpWidget(MuxWing(host, fixedStage: true));
       await tester.pumpAndSettle();
     }
 
@@ -167,7 +167,7 @@ void main() {
         ).toJson(),
     ];
     await tester.pumpWidget(
-      Switcher((method, args) async {
+      MuxWing((method, args) async {
         if (method == 'load') return {'profiles': profiles, 'preview': true};
         if (method == 'poll') return {};
         return null;
@@ -220,7 +220,7 @@ void main() {
       final resolved = <Json>[];
       final actions = <String>[];
       await tester.pumpWidget(
-        Switcher((method, args) async {
+        MuxWing((method, args) async {
           actions.add(method);
           switch (method) {
             case 'load':
@@ -327,7 +327,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
     Json? launch;
     final calls = <String>[];
     await tester.pumpWidget(
-      Switcher((method, args) async {
+      MuxWing((method, args) async {
         calls.add(method);
         switch (method) {
           case 'load':
@@ -403,7 +403,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
           ModelList(['sol', 'astra'], false),
         );
         await tester.pumpWidget(
-          Switcher((method, args) async {
+          MuxWing((method, args) async {
             if (method == 'load') {
               return {
                 'profiles': profiles.map((p) => p.toJson()).toList(),
@@ -416,6 +416,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
           }, fixedStage: true),
         );
         await tester.pumpAndSettle();
+        expect(find.text('全部'), findsNothing);
         await tester.tap(find.text('评审'));
         await tester.pumpAndSettle();
         for (final (index, hint, query) in [
@@ -489,7 +490,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       );
     }
     await tester.pumpWidget(
-      Switcher((method, args) async {
+      MuxWing((method, args) async {
         if (method == 'load') {
           return {
             'profiles': [for (final p in profiles) p.toJson()],
@@ -571,7 +572,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       url: 'https://example.org',
     );
     await tester.pumpWidget(
-      Switcher((method, args) async {
+      MuxWing((method, args) async {
         if (method == 'load') {
           return {
             'profiles': [api.toJson()],
@@ -637,7 +638,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
         return null;
       }
 
-      await tester.pumpWidget(Switcher(host, fixedStage: true));
+      await tester.pumpWidget(MuxWing(host, fixedStage: true));
       await tester.pumpAndSettle();
       Future<void> tap(String text) async {
         await tester.tap(find.text(text));

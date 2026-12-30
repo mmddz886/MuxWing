@@ -29,7 +29,7 @@ enum ProfileIcon {
             guard image(value) != nil else { throw Failure("图标数据无效，请重新选择一张图片。") }
             return value
         }
-        if allowPath && (value.hasPrefix("/") || value.hasPrefix("~/")) {
+        if allowPath && value.count > 1 && (value.hasPrefix("/") || value.hasPrefix("~/")) {
             return try local(URL(fileURLWithPath: (value as NSString).expandingTildeInPath))
         }
         if allowPath, value.hasPrefix("file://"), let url = URL(string: value), url.isFileURL { return try local(url) }

@@ -1,7 +1,7 @@
 import AppKit
 import FlutterMacOS
 
-@MainActor final class Host {
+@MainActor final class Host: NSObject {
   let store: ProfileStore
   let pool: WindowPool
   private var consentPanel: SwitchConsentPanel?
@@ -9,6 +9,8 @@ import FlutterMacOS
   private var plans = [HistoryClear.Plan]()
   private var deletion: (token: String, plans: [String: HistoryClear.Plan])?
   private var initialized = false
+  private var legacyLaunched = false
+  private let legacyIDs = [LegacyInstall.bundleID, LegacyInstall.originalBundleID]
   private let demo = CommandLine.arguments.contains("--preview")
   weak var window: MainFlutterWindow?
 
@@ -21,7 +23,35 @@ import FlutterMacOS
       : Layout.user
     store = ProfileStore(layout: layout)
     pool = WindowPool(layout: layout)
-    if !demo { HandoffPDF.prune() }
+    super.init()
+    if !demo {
+      HandoffPDF.prune()
+      NSWorkspace.shared.notificationCenter.addObserver(
+        self, selector: #selector(appLaunched(_:)),
+        name: NSWorkspace.didLaunchApplicationNotification, object: nil)
+    }
+  }
+
+  // An old app can start after us and exit before our next write. Its
+  // preferences and key file can change even when profiles.json did not.
+  @objc private func appLaunched(_ note: Notification) {
+    guard initialized,
+      let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+      let id = app.bundleIdentifier, legacyIDs.contains(id) else { return }
+    legacyLaunched = true
+  }
+
+  private func checkWriter() throws {
+    guard !demo else { return }
+    if legacyIDs.contains(where: {
+      !NSRunningApplication.runningApplications(withBundleIdentifier: $0).isEmpty
+    }) {
+      throw Failure("请先退出旧版应用，避免同时修改配置。")
+    }
+    if legacyLaunched {
+      throw Failure("旧版应用曾同时运行。请重新打开 MuxWing，载入最新数据。")
+    }
+    if initialized { try store.requireCurrent() }
   }
 
   private func profile(_ id: String) throws -> Profile {
@@ -50,7 +80,8 @@ import FlutterMacOS
     return target
   }
   private func clearHistory(_ plan: HistoryClear.Plan) async throws -> URL? {
-    try await Task.detached {
+    try checkWriter()
+    return try await Task.detached {
       try HistoryClear.clear(plan) {
         try FileManager.default.trashItem(at: $0, resultingItemURL: nil)
       }
@@ -120,20 +151,12 @@ import FlutterMacOS
       }
     case "icon": return try ProfileIcon.normalized(id)
     default:
-      if !demo && method != "poll"
-        && !NSRunningApplication.runningApplications(
-          withBundleIdentifier: "local.bike.chatgpt-switcher"
-        ).isEmpty
-      {
-        throw Failure("请先退出原版切换器，避免同时修改配置。")
-      }
+      if method != "poll" { try checkWriter() }
       if method == "load" {
         var warning = ""
         if !initialized {
-          try store.load()
+          let missed = try store.load(readLegacy: demo ? nil : LegacyKeychain().read)
           if !demo {
-            let missed = try LocalKeys(layout: store.layout).migrate(
-              store.list, readLegacy: LegacyKeychain().read)
             if !missed.isEmpty { warning = "请重新填写 API Key：" + missed.joined(separator: "、") }
           } else {
             _ = try store.save(
@@ -159,10 +182,11 @@ import FlutterMacOS
           initialized = true
         }
         var extras = [String: String]()
-        if pool.original.sessionsExist && pool.legacyOwner == nil { extras["legacy"] = "旧版切换器" }
+        if pool.original.sessionsExist && pool.legacyOwner == nil { extras["legacy"] = "旧版聊天记录" }
         defer { store.cleanupError = nil }
         return [
           "compressionRoot": store.layout.root.path,
+          "fitWindow": window?.fitsWindow ?? false,
           "profiles": try JSONSerialization.jsonObject(with: JSONEncoder().encode(store.list)),
           "warning": store.cleanupError ?? warning, "sources": extras, "preview": demo,
           "traceMotion": demo && CommandLine.arguments.contains("--trace-motion"),
@@ -170,6 +194,7 @@ import FlutterMacOS
         ]
       }
       guard initialized else { throw Failure("配置尚未加载。") }
+      if method == "checkWrite" { return nil }
       if demo && !["poll", "resolve", "save", "delete"].contains(method) {
         throw Failure("预览模式不访问真实客户端。")
       }
@@ -179,6 +204,11 @@ import FlutterMacOS
       case "turns":
         let owner = try profile(id)
         return pool.windows[owner.id]?.activeTurns()
+      case "restore":
+        let rows = try JSONDecoder().decode([ProfileStore.RestoreRow].self,
+          from: JSONSerialization.data(withJSONObject: args["rows"] ?? []))
+        try store.restore(rows, settings: args["settings"] as? [String: String] ?? [:])
+        pool.sync(store.list)
       case "save", "resolve":
         let draft = try JSONDecoder().decode(
           Profile.self, from: JSONSerialization.data(withJSONObject: args["profile"] ?? [:]))
@@ -218,6 +248,7 @@ import FlutterMacOS
           backup = try await clearHistory(plan)
         }
         do {
+          try checkWriter()
           try store.delete(p)
         } catch {
           guard args["chatToken"] != nil else { throw error }

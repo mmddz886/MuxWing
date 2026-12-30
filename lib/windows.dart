@@ -2,20 +2,40 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:path/path.dart' as path;
 import 'bridge.dart';
 import 'history.dart';
 import 'model.dart';
 
-void atomic(File target, Object data) {
+// Older releases used the same name for the data directory and TOML header.
+const _legacyDataDirectory = 'ChatGPT Switcher';
+
+void atomic(
+  File target,
+  Object data, {
+  void Function()? beforeReplace,
+  bool privateFile = false,
+}) {
   final tmp = File('${target.path}.${uuid()}.tmp');
   try {
     tmp.createSync(exclusive: true);
-    tmp.writeAsStringSync(
-      data is String ? data : jsonEncode(data),
-      flush: true,
-    );
+    if (privateFile && Platform.isMacOS) {
+      final result = Process.runSync('/bin/chmod', ['600', tmp.absolute.path]);
+      if (result.exitCode != 0 || tmp.statSync().mode & 0x3f != 0) {
+        throw '无法限制文件访问权限，请更换保存位置或设置备份密码。';
+      }
+    }
+    if (data is Uint8List) {
+      tmp.writeAsBytesSync(data, flush: true);
+    } else {
+      tmp.writeAsStringSync(
+        data is String ? data : jsonEncode(data),
+        flush: true,
+      );
+    }
+    beforeReplace?.call();
     tmp.renameSync(target.path);
   } finally {
     if (tmp.existsSync()) tmp.deleteSync();
@@ -31,16 +51,57 @@ class WindowsHost {
   List<HistoryPlan> _plans = [];
   ({String token, Map<String, HistoryPlan> plans})? _deletion;
   bool loaded = false;
+  Uint8List? _registryBytes, _keyBytes;
+  String? _warning;
+  static final _writers = <String>{};
   WindowsHost(this.args, {Backend? platform, String? directory})
     : native = platform ?? ((m, a) => channel.invokeMethod(m, a)),
       root =
           directory ??
           (args.contains('--preview')
               ? Directory.systemTemp.createTempSync().path
-              : path.join(
-                  Platform.environment['LOCALAPPDATA']!,
-                  'ChatGPT Switcher',
-                ));
+              : dataRoot(Platform.environment['LOCALAPPDATA']!));
+
+  // Keep existing homes in place. Their databases can contain absolute paths.
+  static String dataRoot(String localAppData) {
+    final current = path.join(localAppData, 'MuxWing');
+    final legacy = path.join(localAppData, _legacyDataDirectory);
+    // An explicitly emptied registry is authoritative too.
+    bool has(String dir, String name) =>
+        FileSystemEntity.typeSync(path.join(dir, name), followLinks: false) ==
+        FileSystemEntityType.file;
+    for (final dir in [current, legacy]) {
+      if (has(dir, 'profiles.json')) return dir;
+    }
+    // A prepared window may contain just empty home and desktop folders.
+    bool populated(Directory dir, int depth) {
+      if (FileSystemEntity.typeSync(dir.path, followLinks: false) !=
+          FileSystemEntityType.directory) {
+        return false;
+      }
+      return dir
+          .listSync(followLinks: false)
+          .any(
+            (entry) =>
+                entry is File ||
+                (entry is Directory &&
+                    (depth == 0 || populated(entry, depth - 1))),
+          );
+    }
+
+    for (final dir in [current, legacy]) {
+      if (populated(Directory(path.join(dir, 'Windows')), 2) ||
+          populated(Directory(path.join(dir, 'MuxWingShared')), 1)) {
+        return dir;
+      }
+    }
+    const settings = ['compression.json', 'profile-order.json', 'keys.dat'];
+    for (final dir in [current, legacy]) {
+      if (settings.any((name) => has(dir, name))) return dir;
+    }
+    return current;
+  }
+
   File get registry => File(path.join(root, 'profiles.json'));
   File get keys => File(path.join(root, 'keys.dat'));
   String folder(String id) {
@@ -63,37 +124,89 @@ class WindowsHost {
 
   String reference(Profile p) =>
       '${p.id}.${p.keyID}.${sha256.convert(utf8.encode(p.url))}';
+  Uint8List? _snapshot(File file) {
+    checkPath(file.path);
+    try {
+      return file.readAsBytesSync();
+    } on PathNotFoundException {
+      return null;
+    }
+  }
+
+  // Older releases don't take our file lock. Compare both files before and
+  // after asynchronous calls, including the transition from missing to present.
+  void _requireCurrent() {
+    if (!loaded) throw '配置尚未加载。';
+    if (!listEquals(_registryBytes, _snapshot(registry)) ||
+        !listEquals(_keyBytes, _snapshot(keys))) {
+      throw '配置或密钥文件已变化。请重新打开 MuxWing，以免覆盖其他更改。';
+    }
+  }
+
+  Future<T> _withWriter<T>(Future<T> Function() action) async {
+    const busy = '正在更新配置，请稍后重试。';
+    final lock = File(path.join(root, '.muxwing.lock'));
+    checkPath(lock.path);
+    if (!_writers.add(root)) throw busy;
+    RandomAccessFile? handle;
+    try {
+      handle = lock.openSync(mode: FileMode.append);
+      try {
+        handle.lockSync(FileLock.exclusive);
+      } on FileSystemException {
+        throw busy;
+      }
+      _requireCurrent();
+      return await action();
+    } finally {
+      _writers.remove(root);
+      handle?.closeSync();
+    }
+  }
+
   Future<Json> readKeys() async {
-    if (!keys.existsSync()) return {};
-    final Uint8List plain = await native('decrypt', {
-      'data': keys.readAsBytesSync(),
-    });
+    _requireCurrent();
+    final bytes = _keyBytes;
+    if (bytes == null) return {};
+    final Uint8List plain = await native('decrypt', {'data': bytes});
+    _requireCurrent();
     return jsonDecode(utf8.decode(plain));
   }
 
-  Future<void> writeKeys(Json values) async {
-    final Uint8List encrypted = await native('encrypt', {
+  Future<Uint8List> _encrypt(Json values) async {
+    final Uint8List bytes = await native('encrypt', {
       'data': Uint8List.fromList(utf8.encode(jsonEncode(values))),
     });
-    final tmp = File(path.join(root, '${uuid()}.tmp'));
-    try {
-      tmp.createSync(exclusive: true);
-      tmp.writeAsBytesSync(encrypted, flush: true);
-      tmp.renameSync(keys.path);
-    } finally {
-      if (tmp.existsSync()) tmp.deleteSync();
-    }
+    _requireCurrent();
+    return bytes;
+  }
+
+  String _storedKey(Profile p, Json values) {
+    final old = entries[p.id];
+    if (old == null || !old.hasKey) throw '请填写 API Key。';
+    if (p.url != old.url) throw '端点已变化，请为新地址重新输入 API Key。';
+    return validKey(values[reference(old)] ?? '');
   }
 
   Future<String> resolve(Profile p, String typed) async {
     if (typed.isNotEmpty) return validKey(typed);
-    final old = entries[p.id];
-    if (old == null || !old.hasKey) throw '请填写 API Key。';
-    if (p.url != old.url) throw '端点已变化，请为新地址重新输入 API Key。';
-    return validKey((await readKeys())[reference(old)] ?? '');
+    return _storedKey(p, await readKeys());
   }
 
-  Future<void> save(Profile? p, String id, String key) async {
+  // 1.0.0 requires a boolean overlay on every per-profile compact object.
+  Json _diskRow(Profile p) {
+    final row = p.toJson();
+    if (p.compact != null) {
+      row['compact']['overlay'] =
+          p.compact!.overlay ?? entries[p.id]?.compact?.overlay ?? true;
+    }
+    return row;
+  }
+
+  Future<void> save(Profile? p, String id, String key) =>
+      _withWriter(() => _save(p, id, key));
+
+  Future<void> _save(Profile? p, String id, String key) async {
     final old = entries[id];
     if (p != null &&
         entries.values.any(
@@ -101,43 +214,179 @@ class WindowsHost {
         )) {
       throw '这个名称已被使用，请换一个名称。';
     }
-    final current = await readKeys();
-    final updated = {...current};
+    final updated = await readKeys();
     final next = {...entries};
+    Uint8List? staged, cleaned;
     if (p != null) {
-      final secret = await resolve(p, key);
+      final secret = key.isEmpty ? _storedKey(p, updated) : validKey(key);
       final change =
           key.isNotEmpty ||
           p.model != old?.model ||
           p.responses != old?.responses ||
-          jsonEncode(p.compact) != jsonEncode(old?.compact) ||
+          p.compact?.threshold != old?.compact?.threshold ||
+          p.compact?.resume != old?.compact?.resume ||
           p.url != old?.url;
       p = Profile.from({
         ...p.toJson(),
+        if (p.compact != null && old?.compact?.overlay != null)
+          'compact': {...p.compact!.toJson(), 'overlay': old!.compact!.overlay},
         'revision': change ? uuid() : old!.revision,
         'keyID': key.isEmpty ? old!.keyID : uuid(),
       });
       next[id] = p;
       if (key.isNotEmpty) {
         updated[reference(p)] = secret;
-        await writeKeys(updated);
+        staged = await _encrypt(updated);
       }
     } else {
       next.remove(id);
     }
+    // Encrypt both versions before touching disk. The intermediate vault
+    // works with either registry, even if the process exits during replacement.
+    if (old != null &&
+        old.keyID != null &&
+        old.keyID != p?.keyID &&
+        updated.remove(reference(old)) != null) {
+      cleaned = await _encrypt(updated);
+    }
+    await _commit(next, staged, cleaned);
+  }
+
+  // Restore only new, independent windows. Input IDs never identify existing
+  // data directories or credentials.
+  Future<void> _restore(List rows, Map settings) => _withWriter(() async {
+    if (rows.isEmpty || rows.length > 500) throw '备份配置数无效。';
+    final next = {...entries};
+    final names = entries.values.map((p) => p.name.toLowerCase()).toSet();
+    final secrets = <String, String>{};
+    for (final row in rows) {
+      final key = row['key'] as String?;
+      final p = Profile.from({
+        ...Map<String, dynamic>.from(row['profile']),
+        'compact': null,
+        'revision': uuid(),
+        'keyID': key == null ? null : uuid(),
+      }).checked();
+      if (key != null && p.url != row['profile']['endpoint']) {
+        throw '端点已变化，无法导入密钥。请在原设备核对地址后重新导出。';
+      }
+      if (next.containsKey(p.id) ||
+          !names.add(p.name.toLowerCase()) ||
+          FileSystemEntity.typeSync(
+                path.join(root, 'Windows', p.id),
+                followLinks: false,
+              ) !=
+              FileSystemEntityType.notFound) {
+        throw '配置已存在，请重新选择。';
+      }
+      next[p.id] = p;
+      if (key != null) secrets[reference(p)] = validKey(key);
+    }
+    final staged = secrets.isEmpty
+        ? null
+        : await _encrypt({...await readKeys(), ...secrets});
+    await _commit(
+      next,
+      staged,
+      null,
+      verifySettings: () {
+        for (final e in settings.entries) {
+          if (e.key != 'profile-groups.json' ||
+              !listEquals(
+                _snapshot(File(path.join(root, e.key))),
+                utf8.encode(e.value),
+              )) {
+            throw '导入设置已变化，已停止导入。';
+          }
+        }
+      },
+    );
+  });
+
+  Future<void> _commit(
+    Map<String, Profile> next,
+    Uint8List? staged,
+    Uint8List? cleaned, {
+    void Function()? verifySettings,
+  }) async {
+    final data = utf8.encode(jsonEncode(next.values.map(_diskRow).toList()));
+    _requireCurrent();
+    final original = _keyBytes;
+    if (staged != null) {
+      atomic(keys, staged, beforeReplace: _requireCurrent);
+      _keyBytes = staged;
+    }
     try {
-      atomic(registry, next.values.toList());
+      atomic(
+        registry,
+        data,
+        beforeReplace: () {
+          _requireCurrent();
+          verifySettings?.call();
+        },
+      );
     } catch (_) {
-      if (key.isNotEmpty) await writeKeys(current);
+      // Never roll back over a vault or registry changed by another program.
+      if (staged != null) {
+        _requireCurrent();
+        if (original == null) {
+          keys.deleteSync();
+        } else {
+          atomic(keys, original, beforeReplace: _requireCurrent);
+        }
+        _keyBytes = original;
+      }
       rethrow;
     }
+    _registryBytes = data;
     entries
       ..clear()
       ..addAll(next);
-    if (old != null && old.keyID != p?.keyID) {
-      updated.remove(reference(old));
-      await writeKeys(updated);
+
+    if (cleaned != null) {
+      try {
+        try {
+          atomic(keys, cleaned, beforeReplace: _requireCurrent);
+        } on FileSystemException {
+          // Antivirus and indexing can briefly keep the destination open.
+          await Future<void>.delayed(const Duration(milliseconds: 80));
+          atomic(keys, cleaned, beforeReplace: _requireCurrent);
+        }
+        _keyBytes = cleaned;
+      } catch (_) {
+        _warning = '配置已更新，但旧密钥尚未清理。请检查 keys.dat 的权限和占用情况。';
+      }
     }
+  }
+
+  // 1.0.0 used a local bridge even for Responses when a model was set.
+  // Later direct connections can also have a model, so check the managed URL.
+  bool _needsBridge(String id, Profile p, Json rec) {
+    if (p.bridge || rec['bridge'] == true) return true;
+    if (rec['bridge'] == false || p.model.isEmpty) return false;
+    final file = File(path.join(home(id), 'config.toml'));
+    final List<String> lines;
+    try {
+      checkPath(file.path);
+      lines = file.readAsLinesSync();
+    } on FileSystemException {
+      return true;
+    } on FormatException {
+      return true;
+    }
+    var provider = false;
+    for (final raw in lines) {
+      final line = raw.trim();
+      if (line.startsWith('[')) provider = line == '[model_providers.OpenAI]';
+      if (!provider) continue;
+      final url = RegExp(r'^base_url\s*=\s*"([^"]+)"').firstMatch(line)?[1];
+      if (url != null) {
+        return url != p.url &&
+            url != '${p.url}/v1' &&
+            RegExp(r'^http://127\.0\.0\.1:\d+/v1$').hasMatch(url);
+      }
+    }
+    return true;
   }
 
   Future<Json> state(String id) async {
@@ -166,7 +415,7 @@ class WindowsHost {
             id != sharedWindow &&
             (p == null ||
                 p.revision != rec['revision'] ||
-                p.bridge && !bridges.containsKey(id)),
+                !bridges.containsKey(id) && _needsBridge(id, p, rec)),
       } else
         'occupied': live['pid'] != null || live['occupied'] == true,
     };
@@ -181,6 +430,7 @@ class WindowsHost {
   Future<void> idle(String id) async {
     final s = await state(id);
     if (s['pid'] != null || s['occupied'] == true) throw '请先完全退出目标客户端。';
+    _requireCurrent();
   }
 
   Future<void> stop(String id, Json s) async {
@@ -359,26 +609,27 @@ foreach ($file in $paths) {
       final stock = stockCli(exe);
       final helper = path.join(
         path.dirname(Platform.resolvedExecutable),
-        'SwitcherCompact.exe',
+        'MuxWingCompact.exe',
       );
       if (!File(helper).existsSync()) {
-        throw '找不到自动压缩组件或内置 Codex CLI。请更新切换器，或关闭该配置的自动压缩。';
+        throw '找不到自动压缩组件或内置 Codex CLI。请更新 MuxWing，或关闭该配置的自动压缩。';
       }
       checkPath(home(id));
       overrides.addAll({
         'CODEX_CLI_PATH': helper,
         'CODEX_APP_RUNTIME_CLI_PATH': helper,
-        'SWITCHER_STOCK_CLI': stock,
-        'SWITCHER_COMPACT_RUN': shared ? p!.revision : uuid(),
+        'MUXWING_STOCK_CLI': stock,
+        'MUXWING_COMPACT_RUN': shared ? p!.revision : uuid(),
         if (shared) ...{
           'MUXWING_TOKEN': args['token'],
           'MUXWING_PORT': args['port'].toString(),
         },
-        'SWITCHER_COMPACT_LIMIT': options.threshold.toString(),
-        'SWITCHER_COMPACT_RESUME': options.resume ? '1' : '0',
+        'MUXWING_COMPACT_LIMIT': options.threshold.toString(),
+        'MUXWING_COMPACT_RESUME': options.resume ? '1' : '0',
       });
     }
     var key = shared || p == null ? '' : await resolve(p, '');
+    _requireCurrent();
     if (s['pid'] != null) await stop(id, s);
     await idle(id);
     final dir = data(id), work = home(id);
@@ -414,7 +665,7 @@ supports_websockets = false
           }
         } else {
           final existing = config.existsSync() ? config.readAsStringSync() : '';
-          final catalog = File(path.join(work, 'switcher-models.json'));
+          final catalog = File(path.join(work, 'muxwing-models.json'));
           checkPath(catalog.path);
           final text = renderConfig(
             runtime,
@@ -442,7 +693,7 @@ supports_websockets = false
           ...processEnvironment(Platform.environment, forClient: true),
           'CODEX_HOME': work,
           'CODEX_ELECTRON_USER_DATA_PATH': dir,
-          if (key.isNotEmpty) 'SWITCHER_PROVIDER_API_KEY': key,
+          if (key.isNotEmpty) 'MUXWING_PROVIDER_API_KEY': key,
           if (p != null) ...{
             ...overrides,
             'CODEX_APP_SERVER_FORCE_CLI': '1',
@@ -457,8 +708,8 @@ supports_websockets = false
         if (p != null) {
           atomic(record(id), {
             'active': p.id,
-            if (options != null)
-              'compactRun': overrides['SWITCHER_COMPACT_RUN'],
+            'bridge': bridge != null,
+            if (options != null) 'compactRun': overrides['MUXWING_COMPACT_RUN'],
             'revision': p.revision,
             'last': p.url,
             'pid': process.pid,
@@ -486,19 +737,28 @@ supports_websockets = false
       Directory(root).createSync(recursive: true);
       checkPath(registry.path);
       checkPath(keys.path);
-      if (!loaded && registry.existsSync()) {
+      if (!loaded) {
+        final bytes = _snapshot(registry);
         final items = <String, Profile>{};
-        for (final row in jsonDecode(registry.readAsStringSync()) as List) {
+        for (final row
+            in bytes == null ? [] : jsonDecode(utf8.decode(bytes)) as List) {
           final p = Profile.from(row).checked();
           if (items.containsKey(p.id)) throw '重复配置，请检查 profiles.json。';
           items[p.id] = p;
         }
+        _registryBytes = bytes;
+        _keyBytes = _snapshot(keys);
         entries.addAll(items);
+        loaded = true;
+      } else {
+        _requireCurrent();
       }
-      loaded = true;
+      final warning = _warning;
+      _warning = null;
       final icon = args.indexOf('--icon');
       return {
         'compressionRoot': root,
+        'warning': ?warning,
         'profiles': entries.values.map((p) => p.toJson()).toList(),
         'preview': args.contains('--preview'),
         'traceMotion':
@@ -512,6 +772,10 @@ supports_websockets = false
       };
     }
     if (!loaded) throw '配置尚未加载。';
+    if (method == 'checkWrite') {
+      _requireCurrent();
+      return null;
+    }
     if (args.contains('--preview')) {
       if (method == 'poll') return {};
       if (!['resolve', 'save', 'delete'].contains(method)) {
@@ -551,6 +815,8 @@ supports_websockets = false
         };
       case 'resolve':
         return resolve(Profile.from(a['profile']).checked(), a['key'] ?? '');
+      case 'restore':
+        await _restore(a['rows'] as List, a['settings'] ?? const {});
       case 'save':
         final p = Profile.from(a['profile']).checked();
         await save(p, p.id, a['key']);
@@ -576,37 +842,38 @@ supports_websockets = false
         _deletion = (token: token, plans: plans);
         return {'token': token, 'count': count};
       case 'delete':
-        final approved = _deletion;
-        final plan = approved?.plans.remove(id);
-        if (plan == null ||
-            approved!.plans.isEmpty ||
-            approved.token != a['chatToken']) {
-          _deletion = null;
-        }
-        if (!entries.containsKey(id)) throw '配置已变化。';
-        await idle(id);
-        for (final key in entries.keys) {
-          if ((await state(key))['active'] == id) throw '请先退出使用该配置的客户端。';
-        }
-        String? backup;
-        if (a.containsKey('chatToken')) {
-          if (approved == null ||
-              approved.token != a['chatToken'] ||
-              plan == null ||
-              plan.id != id ||
-              plan.home != home(id)) {
-            throw '请重新核对该配置的聊天记录。';
+        return _withWriter(() async {
+          final approved = _deletion;
+          final plan = approved?.plans.remove(id);
+          if (plan == null ||
+              approved!.plans.isEmpty ||
+              approved.token != a['chatToken']) {
+            _deletion = null;
           }
-          backup = await plan.clear(() => idle(id));
-        }
-        try {
-          await save(null, id, '');
-        } catch (e) {
-          if (backup == null) rethrow;
-          final reason = entries.containsKey(id) ? '配置删除失败' : '本地密钥清理失败';
-          throw '已清理聊天记录，但$reason。恢复目录 $backup';
-        }
-        return backup;
+          if (!entries.containsKey(id)) throw '配置已变化。';
+          await idle(id);
+          for (final key in entries.keys) {
+            if ((await state(key))['active'] == id) throw '请先退出使用该配置的客户端。';
+          }
+          String? backup;
+          if (a.containsKey('chatToken')) {
+            if (approved == null ||
+                approved.token != a['chatToken'] ||
+                plan == null ||
+                plan.id != id ||
+                plan.home != home(id)) {
+              throw '请重新核对该配置的聊天记录。';
+            }
+            backup = await plan.clear(() => idle(id));
+          }
+          try {
+            await _save(null, id, '');
+          } catch (e) {
+            if (backup == null) rethrow;
+            throw '已清理聊天记录，但配置删除失败。恢复目录 $backup';
+          }
+          return backup;
+        });
       case 'shared':
         if (a['quit'] == true) {
           final s = await state(sharedWindow);
@@ -685,7 +952,12 @@ String renderConfig(
       skip = RegExp(r'^\[model_providers\.OpenAI[.\]]').hasMatch(line);
       root = false;
     }
-    if (skip || line == '# ChatGPT Switcher' || line.isEmpty) continue;
+    if (skip ||
+        line.isEmpty ||
+        line == '# MuxWing' ||
+        line == '# $_legacyDataDirectory') {
+      continue;
+    }
     if (root &&
         [
           'model',
@@ -698,7 +970,7 @@ String renderConfig(
     (root ? header : sections).add(raw);
   }
   return [
-    '# ChatGPT Switcher',
+    '# MuxWing',
     'model_provider = "OpenAI"',
     'model = ${jsonEncode(model)}',
     'model_catalog_json = ${jsonEncode(catalogPath)}',
@@ -709,7 +981,7 @@ String renderConfig(
     'base_url = "$url"',
     'wire_api = "responses"',
     'requires_openai_auth = false',
-    'env_key = "SWITCHER_PROVIDER_API_KEY"',
+    'env_key = "MUXWING_PROVIDER_API_KEY"',
     'supports_websockets = false',
     '',
     ...sections,

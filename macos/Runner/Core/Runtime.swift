@@ -4,7 +4,7 @@ import Foundation
 import SQLite3
 
 struct RuntimeConfig {
-    static let variable = "SWITCHER_PROVIDER_API_KEY"
+    static let variable = "MUXWING_PROVIDER_API_KEY"
     static func render(_ profile: Profile, base: URL, existing: String, catalogPath: String) throws -> String {
         let p = try profile.validated()
         let url = try Profile.normalizedEndpoint(base.absoluteString)
@@ -25,7 +25,7 @@ struct RuntimeConfig {
                 root = false
                 inTarget = trimmed == provider || trimmed.hasPrefix("[model_providers.OpenAI.")
             }
-            if inTarget || trimmed.isEmpty || trimmed == "# ChatGPT Switcher" { continue }
+            if inTarget || trimmed.isEmpty || trimmed == "# MuxWing" || trimmed == "# \(LegacyInstall.directory)" { continue }
             if root {
                 let k =
                     trimmed.split(separator: "=", maxSplits: 1).first.map {
@@ -37,7 +37,7 @@ struct RuntimeConfig {
             }
         }
         let settings =
-            ["# ChatGPT Switcher", "model_provider = \"OpenAI\"", "model = \"\(p.effectiveModel)\"",
+            ["# MuxWing", "model_provider = \"OpenAI\"", "model = \"\(p.effectiveModel)\"",
              try catalogSetting(catalogPath)] + header
         let providerLines = [
             provider, "name = \"OpenAI\"", "base_url = \"\(url)\"", "wire_api = \"responses\"",
@@ -53,7 +53,7 @@ struct RuntimeConfig {
     }
     static func apply(_ p: Profile, base: URL, to layout: Layout, catalog: Data) throws {
         try layout.prepare()
-        let file = layout.home.appendingPathComponent("switcher-models.json")
+        let file = layout.home.appendingPathComponent("muxwing-models.json")
         try Layout.write(catalog, to: file)
         let old =
             FileManager.default.fileExists(atPath: layout.config.path)
@@ -233,24 +233,24 @@ struct LastEndpoint: Codable {
         let compactRun = shared?.run ?? p.compact.map { _ in UUID().uuidString }
         var overrides = [String:String]()
         if let options = p.compact, let compactRun {
-            let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/SwitcherCompact")
+            let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/MuxWingCompact")
             let stock = try Self.stockCLI(in: installed)
             let fm = FileManager.default
             guard layout.home.standardizedFileURL.path != OfficialClient.home.standardizedFileURL.path,
                 fm.isExecutableFile(atPath: helper.path)
-            else { throw Failure("找不到自动压缩组件或内置 Codex CLI。请更新切换器，或关闭该配置的自动压缩。") }
+            else { throw Failure("找不到自动压缩组件或内置 Codex CLI。请更新 MuxWing，或关闭该配置的自动压缩。") }
             overrides = [
                 "CODEX_CLI_PATH": helper.path, "CODEX_APP_RUNTIME_CLI_PATH": helper.path,
                 "CODEX_APP_SERVER_FORCE_CLI":"1", "CODEX_APP_SERVER_USE_LOCAL_DAEMON":"0",
-                "SWITCHER_STOCK_CLI": stock.path, "SWITCHER_COMPACT_RUN":compactRun,
-                "SWITCHER_COMPACT_LIMIT":String(options.threshold), "SWITCHER_COMPACT_RESUME":options.resume ? "1":"0"
+                "MUXWING_STOCK_CLI": stock.path, "MUXWING_COMPACT_RUN":compactRun,
+                "MUXWING_COMPACT_LIMIT":String(options.threshold), "MUXWING_COMPACT_RESUME":options.resume ? "1":"0"
             ]
         }
         if let shared {
             overrides["MUXWING_PORT"] = String(shared.port)
             overrides["MUXWING_TOKEN"] = shared.token
         }
-        guard !pending, !hasUntrackedClient() else { throw Failure("已有其他客户端占用切换器目录，请先手动退出那个客户端。") }
+        guard !pending, !hasUntrackedClient() else { throw Failure("已有其他客户端占用 MuxWing 目录，请先手动退出那个客户端。") }
         pending = true
         defer { pending = false }
         guard let base = URL(string: p.endpoint) else { throw Failure("端点无效。") }

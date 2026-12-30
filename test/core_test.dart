@@ -289,8 +289,8 @@ void main() {
       'codex_api_key': 'old-key',
       'CoDeX_Home': 'old-home',
       'CODEX_CLI_PATH': 'old-helper',
-      'SWITCHER_PROVIDER_API_KEY': 'old-key',
-      'SWITCHER_COMPACT_RUN': 'old-run',
+      'MUXWING_PROVIDER_API_KEY': 'old-key',
+      'MUXWING_COMPACT_RUN': 'old-run',
       'MuxWing_Token': 'old-token',
       'MUXWING_PORT': '9999',
       'NODE_OPTIONS': 'old-options',
@@ -311,6 +311,54 @@ void main() {
       'HTTPS_PROXY': parent['https_proxy'],
       'SSL_CERT_FILE': parent['SSL_CERT_FILE'],
     });
+  });
+  test('Windows 全新安装用新目录，升级沿用旧数据，双目录不合并', () async {
+    final base = temp().path;
+    final current = path.join(base, 'MuxWing');
+    final legacy = path.join(base, 'ChatGPT Switcher');
+    String root() => WindowsHost.dataRoot(base);
+    expect(root(), current);
+    Directory(current).createSync();
+    for (final name in ['Windows', 'model-cache', 'MuxWingShared']) {
+      Directory(path.join(current, name)).createSync();
+    }
+    Directory(path.join(current, 'MuxWingShared', 'CodexHome')).createSync();
+    Directory(
+      path.join(current, 'Windows', uuid(), 'DesktopData'),
+    ).createSync(recursive: true);
+    File(path.join(current, 'compression.json')).writeAsStringSync('{}');
+    final chat =
+        File(path.join(legacy, 'MuxWingShared', 'CodexHome', 'history.jsonl'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('preserved');
+    expect(root(), legacy);
+    final p = profile('https://example.org/v1');
+    final saved = Profile.from({...p.toJson(), 'keyID': uuid()});
+    final old = WindowsHost([], directory: legacy);
+    old.registry.writeAsStringSync(jsonEncode([saved]));
+    old.keys.writeAsBytesSync([1, 2, 3]);
+    File(path.join(current, 'Windows', 'partial')).writeAsStringSync('x');
+    expect(root(), legacy);
+    final host = WindowsHost(
+      [],
+      directory: root(),
+      platform: (method, args) async {
+        expect(method, 'decrypt');
+        expect(args['data'], [1, 2, 3]);
+        return Uint8List.fromList(
+          utf8.encode(jsonEncode({old.reference(saved): 'demo-key'})),
+        );
+      },
+    );
+    final loaded = await host.call('load', {});
+    expect(loaded['compressionRoot'], legacy);
+    expect(await host.resolve(saved, ''), 'demo-key');
+    expect(host.home(sharedWindow), chat.parent.path);
+    File(path.join(current, 'profiles.json')).writeAsStringSync('[]');
+    expect(root(), current);
+    expect(old.keys.readAsBytesSync(), [1, 2, 3]);
+    expect(chat.readAsStringSync(), 'preserved');
+    expect(File(path.join(current, 'keys.dat')).existsSync(), isFalse);
   });
   test('Windows 配置、端点绑定、轮换、重启加载及删除', () async {
     final dir = temp();
@@ -497,6 +545,7 @@ void main() {
     final project = File(path.join(host.home(p.id), 'config.toml'))
       ..writeAsStringSync('keep');
     final String folder = await host.call('delete', await preview(1));
+    expect(path.basename(folder), startsWith('MuxWing 聊天记录-'));
     expect(chat.existsSync(), isFalse);
     expect(
       File(
@@ -515,16 +564,28 @@ void main() {
     final cfg = renderConfig(
       p,
       p.url,
-      'model_catalog_json = "old.json"\nmodel = "old"\n[model_providers.OpenAI]\nbase_url = "old"\n[projects.local]\ntrust_level = "trusted"',
+      '# ChatGPT Switcher\nmodel_catalog_json = "old.json"\nmodel = "old"\n[model_providers.OpenAI]\nbase_url = "old"\n[projects.local]\ntrust_level = "trusted"',
       model: 'new-id',
-      catalogPath: r'C:\user data\switcher-models.json',
+      catalogPath: r'C:\user data\muxwing-models.json',
+    );
+    expect(cfg, startsWith('# MuxWing\n'));
+    expect(cfg, isNot(contains('ChatGPT Switcher')));
+    expect(
+      renderConfig(
+        p,
+        p.url,
+        cfg,
+        model: 'new-id',
+        catalogPath: r'C:\user data\muxwing-models.json',
+      ),
+      cfg,
     );
     expect(cfg, contains('[projects.local]'));
     expect(p.bridge, isFalse);
     expect(cfg, contains('model = "new-id"'));
     expect(
       cfg,
-      contains(r'model_catalog_json = "C:\\user data\\switcher-models.json"'),
+      contains(r'model_catalog_json = "C:\\user data\\muxwing-models.json"'),
     );
     expect(cfg, isNot(contains('test-id')));
     expect(cfg, isNot(contains('old')));

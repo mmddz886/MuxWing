@@ -85,6 +85,19 @@ class ModelCache {
     return (selected: selected.length, total: ids.length);
   }
 
+  // Hints in a key-free backup are never used for launch or authentication.
+  List<String> backupSelection(Profile p) {
+    if (countHint(p) == null) return [];
+    final list = _data(p)?['selected'];
+    return list is List
+        ? list
+              .whereType<String>()
+              .where((m) => modelIdPattern.hasMatch(m) && !m.startsWith('mw_'))
+              .toSet()
+              .toList()
+        : [];
+  }
+
   bool hasSelection(Profile p) => (countHint(p)?.selected ?? 0) > 0;
 
   ModelList? read(Profile p, String key) {

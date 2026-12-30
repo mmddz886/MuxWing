@@ -3,7 +3,7 @@ import Foundation
 
 /// A command-line icon only pre-fills the editor. It never saves a profile or
 /// passes an API key. The optional local message port also covers a second
-/// invocation while the switcher is already running in the menu bar.
+/// invocation while MuxWing is already running in the menu bar.
 enum IconArgument {
     static func parse(_ arguments: [String]) -> String? {
         for (i, item) in arguments.enumerated() {
@@ -14,9 +14,9 @@ enum IconArgument {
     }
     private static var portName: CFString {
         #if QA
-            return "local.bike.chatgpt-switcher.flutter.icon.qa.\(getpid())" as CFString
+            return "com.bike.muxwing.flutter.icon.qa.\(getpid())" as CFString
         #else
-            return "local.bike.chatgpt-switcher.flutter.icon.\(getuid())" as CFString
+            return "com.bike.muxwing.flutter.icon.\(getuid())" as CFString
         #endif
     }
     static func submit(_ raw: String) -> Bool {

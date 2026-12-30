@@ -51,7 +51,7 @@ void main() {
       }
     }
 
-    await tester.pumpWidget(Switcher(backend));
+    await tester.pumpWidget(MuxWing(backend));
     await tester.pumpAndSettle();
     await tester.tap(find.text('官方订阅'));
     await tester.pumpAndSettle();
@@ -63,7 +63,7 @@ void main() {
       expect(find.text('编辑配置'), findsNothing);
     }
     expect(launches, [official, official, live.id]);
-    expect(hides, 0, reason: '打开官方订阅或切回 API 窗口时应保留切换器');
+    expect(hides, 0, reason: '打开官方订阅或切回 API 窗口时应保留 MuxWing');
     expect(lookups, 0);
     expect(find.text('选择模型'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -93,7 +93,7 @@ void main() {
       return null;
     }
 
-    await tester.pumpWidget(Switcher(backend));
+    await tester.pumpWidget(MuxWing(backend));
     await tester.pumpAndSettle();
     expect(find.text('未检测到 Codex'), findsNWidgets(2));
     expect(find.text('打开'), findsNothing);
@@ -159,7 +159,7 @@ void main() {
         }
       }
 
-      await tester.pumpWidget(Switcher(backend));
+      await tester.pumpWidget(MuxWing(backend));
       await tester.pumpAndSettle();
       Future<void> tap(Finder f) async {
         await tester.tap(f);
@@ -260,7 +260,7 @@ void main() {
     final ids = profiles.map((p) => p.id).toList();
     final deletes = <String>[];
     await tester.pumpWidget(
-      Switcher((method, args) async {
+      MuxWing((method, args) async {
         switch (method) {
           case 'load':
             return {
@@ -320,7 +320,7 @@ void main() {
       final deletes = <Json>[];
       final checks = <Json>[];
       await tester.pumpWidget(
-        Switcher((method, args) async {
+        MuxWing((method, args) async {
           switch (method) {
             case 'load':
               return {
@@ -403,7 +403,7 @@ void main() {
       final deletes = <Json>[];
       var checks = 0;
       await tester.pumpWidget(
-        Switcher((method, args) async {
+        MuxWing((method, args) async {
           switch (method) {
             case 'load':
               return {
@@ -499,7 +499,7 @@ void main() {
     );
     final commands = <String>[];
     await tester.pumpWidget(
-      Switcher((method, args) async {
+      MuxWing((method, args) async {
         if (method == 'load') {
           return {
             'profiles': [live.toJson(), missing.toJson()],
@@ -552,10 +552,10 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('聚合订阅断开时，取消退出保留聊天，切回窗口保留切换器', (tester) async {
+  testWidgets('聚合订阅断开时，取消退出保留聊天，切回窗口保留 MuxWing', (tester) async {
     final commands = <String>[];
     await tester.pumpWidget(
-      Switcher((method, args) async {
+      MuxWing((method, args) async {
         commands.add(method);
         if (method == 'load') return {'profiles': []};
         if (method == 'poll') {
@@ -596,7 +596,7 @@ void main() {
     );
     final commands = <String>[];
     await tester.pumpWidget(
-      Switcher((method, args) async {
+      MuxWing((method, args) async {
         commands.add(method);
         if (method == 'load') {
           return {

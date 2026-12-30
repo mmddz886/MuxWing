@@ -11,7 +11,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
   auto args = GetCommandLineArguments();
   const bool preview = std::find(args.begin(), args.end(), "--preview") != args.end();
   const wchar_t* title = preview ? L"MuxWing · 隔离预览" : L"MuxWing";
-  HANDLE mutex = CreateMutexW(nullptr, FALSE, preview ? L"Local\\BikeChatGPTSwitcherPreview"
+  // Keep the shared lock for older releases that can still write the same data.
+  HANDLE mutex = CreateMutexW(nullptr, FALSE, preview ? L"Local\\BikeMuxWingPreview"
                                                       : L"Local\\BikeChatGPTSwitcher");
   if (!mutex) return EXIT_FAILURE;
   if (GetLastError() == ERROR_ALREADY_EXISTS) {

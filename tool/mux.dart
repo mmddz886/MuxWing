@@ -3,6 +3,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'package:muxwing/compact_storage.dart';
 import 'compact_engine.dart';
 import 'handoff.dart';
 
@@ -129,16 +130,20 @@ class MuxRouter {
   String get primary => official ? 'openai' : routes.keys.first;
   bool known(String? provider) =>
       provider == 'openai' ? official : routes.containsKey(provider);
-  File? _file(String tid) => storage == null
-      ? null
-      : File('${storage!.path}${Platform.pathSeparator}route-$tid.json');
+  File? _file(String tid) =>
+      storage == null ? null : compactFile(storage!, 'route-$tid.json');
 
   String? _saved(String tid, String origin) {
     if (!threadPattern.hasMatch(tid) || !known(origin)) return null;
     if (origin == 'openai') return origin;
-    final file = _file(tid);
-    if (file == null || !file.existsSync()) return origin;
-    final state = readObject(file);
+    final Packet state;
+    try {
+      final file = _file(tid);
+      if (file == null || !file.existsSync()) return origin;
+      state = readObject(file);
+    } on FileSystemException {
+      return null;
+    }
     final target = state['provider'];
     if (state['origin'] != origin ||
         target is! String ||
@@ -914,7 +919,7 @@ class MuxRouter {
           if (draft == null) 'failure': failure,
         });
       } catch (_) {
-        // Never redirect a draft if the initiating switcher has closed.
+        // Never redirect a draft if MuxWing has closed.
       }
     }
   }

@@ -67,6 +67,8 @@ struct LocalKeys: SecretVault {
             }
         }
         if saved == nil {
+            // A Keychain prompt may have left time for an older client to write.
+            guard try load() == nil else { throw Failure("密钥文件已变化，请重新打开 MuxWing。") }
             try save(entries)
             guard try load() == entries else { throw Failure("密钥迁移校验失败，原钥匙串条目已保留。") }
         }
@@ -85,8 +87,17 @@ struct LocalKeys: SecretVault {
         try save(entries)
     }
 
-    func remove(_ p: Profile) throws {
-        guard p.hasCredential, var entries = try load() else { return }
-        if entries.removeValue(forKey: try reference(p)) != nil { try save(entries) }
+    func remove(_ p: Profile, includingLegacy: Bool = true) throws {
+        guard var entries = try load() else { return }
+        var changed = false
+        if let ref = p.credentialReference {
+            changed = entries.removeValue(forKey: ref) != nil
+        }
+        // These keys were never bound to an endpoint. Never read them for
+        // requests or discard them while rolling back a failed replacement.
+        if includingLegacy, entries.removeValue(forKey: p.id.uuidString + ".original") != nil {
+            changed = true
+        }
+        if changed { try save(entries) }
     }
 }

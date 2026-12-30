@@ -127,7 +127,13 @@ extension _Editor on _HomeState {
           p.url != base.url ||
           p.responses != base.responses;
       await call('save', {'profile': p.toJson(), 'key': entered});
-      if (changedSite) modelCache?.discard(p);
+      if (changedSite) {
+        modelCache?.discard(p);
+        speedModels.remove(p.id);
+        speedResults.remove(p.id);
+        speedErrors.remove(p.id);
+      }
+      if (adding) groupFilter = '';
       if (adding) {
         loadingModels = true;
       } else {
@@ -689,7 +695,7 @@ extension _Editor on _HomeState {
                         ),
                         Text(
                           !responses
-                              ? '转接到 /chat/completions，请保持切换器运行。'
+                              ? '转接到 /chat/completions，请保持 MuxWing 运行。'
                               : p == null
                               ? '保存后自动读取模型列表，请勾选要使用的模型。'
                               : '保存后点击配置行，勾选要使用的模型。',

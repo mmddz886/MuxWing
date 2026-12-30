@@ -13,7 +13,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     String data(String file) =>
         pngPrefix + base64Encode(File(file).readAsBytesSync());
-    final a = data('assets/switcher.png');
+    final a = data('assets/muxwing.png');
     final b = data(
       'macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_32.png',
     );
@@ -37,7 +37,7 @@ void main() {
       return null;
     }
 
-    await tester.pumpWidget(Switcher(host, fixedStage: true));
+    await tester.pumpWidget(MuxWing(host, fixedStage: true));
     await tester.pumpAndSettle();
     List<ImageProvider> icons() => [
       for (final img in tester.widgetList<Image>(find.byType(Image)))

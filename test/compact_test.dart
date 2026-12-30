@@ -1,12 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:muxwing/model.dart';
+import 'package:path/path.dart' as path;
 import 'package:muxwing/compression.dart';
+import 'package:muxwing/compact_storage.dart';
 import 'package:muxwing/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter_test/flutter_test.dart';
-import '../tool/compact.dart' show wraps, toolFingerprint;
+import '../tool/compact.dart' show wraps, toolFingerprint, cliEnvironment;
 import '../tool/compact_engine.dart';
 
 void main() {
@@ -417,10 +419,59 @@ void main() {
     e.fromClient(input(9));
     expect(sent.last, input(9));
   });
+  test('压缩助手只给独立窗口传递当前密钥，隔离控制参数', () {
+    final source = {
+      'MUXWING_PROVIDER_API_KEY': 'demo',
+      'MUXWING_TOKEN': 'internal',
+      'MUXWING_COMPACT_RUN': 'run',
+      'MUXWING_STOCK_CLI': 'cli',
+      'CODEX_HOME': 'home',
+    };
+    final expected = {
+      'CODEX_CLI_PATH': 'cli',
+      'CODEX_APP_RUNTIME_CLI_PATH': 'cli',
+      'CODEX_HOME': 'home',
+    };
+    expect(cliEnvironment(source, 'cli'), {
+      ...expected,
+      'MUXWING_PROVIDER_API_KEY': 'demo',
+    });
+    expect(
+      cliEnvironment({...source, 'MUXWING_PORT': '1234'}, 'cli'),
+      expected,
+    );
+  });
+
+  test('旧压缩计数和路由原地沿用，新旧数据并存时不合并', () {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final current = compactDirectory(dir.path);
+    expect(current.path, endsWith('muxwing-compact'));
+    final old =
+        File(path.join(dir.path, 'switcher-compact', 'route-thread.json'))
+          ..createSync(recursive: true)
+          ..writeAsStringSync('preserved');
+    expect(compactDirectory(dir.path).path, old.parent.path);
+    current.createSync();
+    expect(compactDirectory(dir.path).path, old.parent.path);
+    File('${current.path}/status.json').writeAsStringSync('{}');
+    expect(compactDirectory(dir.path).path, old.parent.path);
+    File('${current.path}/thread.json').writeAsStringSync('{}');
+    expect(compactDirectory(dir.path).path, current.path);
+    expect(old.readAsStringSync(), 'preserved');
+    final counter = File('${old.parent.path}/saved.json')
+      ..writeAsStringSync('{"count":17}');
+    final file = compactFile(compactDirectory(dir.path), 'saved.json');
+    expect(Counter(readObject(file)).count, 17);
+    atomicWrite(file, {'count': 18});
+    expect(readObject(counter)['count'], 18);
+    expect(File('${current.path}/saved.json').existsSync(), isFalse);
+  });
+
   test('压缩进度不读取前台窗口，过滤官方、失联和过期数据，最近生成排在前面', () async {
     final dir = Directory.systemTemp.createTempSync();
     addTearDown(() => dir.deleteSync(recursive: true));
-    final file = File('${dir.path}/switcher-compact/status.json')
+    final file = File('${dir.path}/muxwing-compact/status.json')
       ..createSync(recursive: true);
     final state = {'pid': 1, 'home': dir.path, 'compactRun': 'run'};
     final data = {
@@ -507,7 +558,7 @@ void main() {
       ),
     );
     await tester.pumpWidget(
-      Switcher((m, a) async {
+      MuxWing((m, a) async {
         if (m == 'load') {
           return {
             'profiles': profiles.map((p) => p.toJson()).toList(),

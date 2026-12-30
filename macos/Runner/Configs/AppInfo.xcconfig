@@ -8,7 +8,7 @@
 PRODUCT_NAME = MuxWing
 
 // The application's bundle identifier
-PRODUCT_BUNDLE_IDENTIFIER = com.bike.chatgptSwitcher
+PRODUCT_BUNDLE_IDENTIFIER = com.bike.muxwing
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 com.bike. All rights reserved.

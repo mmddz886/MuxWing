@@ -9,6 +9,75 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  testWidgets('macOS 放大和还原时保留编辑草稿，收起侧栏后列表填满窗口', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(913, 584);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(
+      MuxWing((method, args) async {
+        if (method == 'load') return {'profiles': []};
+        if (method == 'poll') return {};
+        return null;
+      }, fixedStage: true),
+    );
+    await tester.pumpAndSettle();
+    Future<void> resize(Size size, {required bool fit}) async {
+      tester.view.physicalSize = size;
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(MethodCall('fitWindow', fit)),
+        null,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    }
+
+    final add = find.text('新增配置').first;
+    final scaffold = find.byType(Scaffold);
+    expect(tester.getSize(scaffold).width, 516);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    final field = find.byType(EditableText).first;
+    await tester.enterText(field, '草稿');
+    await resize(const Size(1512, 982), fit: true);
+    expect(tester.getSize(scaffold), const Size(1512, 982));
+    expect(tester.getTopLeft(field).dx, greaterThan(990));
+    expect(find.text('草稿'), findsOneWidget);
+    await resize(const Size(795, 452), fit: true);
+    expect(find.text('官方订阅'), findsOneWidget);
+    await resize(const Size(700, 536), fit: true);
+    expect(find.text('草稿'), findsOneWidget);
+    expect(find.text('官方订阅'), findsNothing);
+    await resize(const Size(913, 720), fit: true);
+    expect(find.text('官方订阅'), findsOneWidget);
+    await tester.enterText(field, '');
+    await tester.tap(find.byTooltip('关闭面板'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(scaffold), const Size(913, 720));
+    expect(tester.getCenter(add).dx, greaterThan(800));
+    await resize(const Size(1440, 840), fit: true);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    await tester.enterText(field, '未保存');
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    await resize(const Size(960, 600), fit: true);
+    expect(tester.getCenter(find.byType(AlertDialog)).dx, closeTo(480, 1));
+    await tester.tap(find.text('放弃修改'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(scaffold), const Size(960, 600));
+    await resize(const Size(1440, 840), fit: true);
+    await tester.tap(add);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(scaffold), const Size(1440, 840));
+    await resize(const Size(913, 584), fit: false);
+    expect(tester.getSize(scaffold).width, 516);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   for (final brightness in Brightness.values) {
     testWidgets('首次展开前右侧已绘制面板底色，收起后保持底色 $brightness', (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -22,7 +91,7 @@ void main() {
       await tester.pumpWidget(
         RepaintBoundary(
           key: key,
-          child: Switcher((method, args) async {
+          child: MuxWing((method, args) async {
             if (method == 'load') return {'profiles': []};
             if (method == 'poll') return {};
             return null;
@@ -79,7 +148,7 @@ void main() {
       return null;
     }
 
-    await tester.pumpWidget(Switcher(host, fixedStage: true));
+    await tester.pumpWidget(MuxWing(host, fixedStage: true));
     await tester.pumpAndSettle();
     expect(find.byType(EditableText), findsNothing);
     final warm = tester.state<EditableTextState>(
@@ -147,7 +216,7 @@ void main() {
       return null;
     }
 
-    await tester.pumpWidget(Switcher(host, fixedStage: true));
+    await tester.pumpWidget(MuxWing(host, fixedStage: true));
     await tester.pumpAndSettle();
     await tester.tap(find.text('新增配置').first);
     await tester.pumpAndSettle();
@@ -185,7 +254,7 @@ void main() {
         };
       },
     );
-    await tester.pumpWidget(Switcher(backend.call, fixedStage: true));
+    await tester.pumpWidget(MuxWing(backend.call, fixedStage: true));
     await tester.pumpAndSettle();
     final add = find.text('新增配置').first;
     final initial = tester.getRect(add);

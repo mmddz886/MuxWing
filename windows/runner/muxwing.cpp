@@ -1,4 +1,4 @@
-#include "switcher.h"
+#include "muxwing.h"
 #include "panel_motion.h"
 #include <utility>
 
@@ -120,6 +120,43 @@ Map Inspect(const Map& a) {
   return {{V("pid"), V(static_cast<int64_t>(pid))}, {V("started"), V(stamp)},
           {V("verified"), V(true)}, {V("bytes"), V(Footprint(pid))}};
 }
+
+// Each open menu owns a stable mapping, even if polling updates the tray
+// while TrackPopupMenu is processing window messages.
+HMENU BuildTrayMenu(const flutter::EncodableList& items,
+                    std::vector<std::string>& commands) {
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return nullptr;
+  for (const auto& value : items) {
+    const auto& entry = std::get<Map>(value);
+    if (entry.empty()) {
+      AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+      continue;
+    }
+    auto title = Wide(std::get<std::string>(entry.at(V("title"))));
+    // Windows treats '&' in user-supplied names as a mnemonic prefix.
+    for (size_t pos = 0; (pos = title.find(L'&', pos)) != std::wstring::npos; pos += 2)
+      title.insert(pos, 1, L'&');
+    const auto children = entry.find(V("children"));
+    if (children != entry.end()) {
+      HMENU submenu = BuildTrayMenu(std::get<flutter::EncodableList>(children->second), commands);
+      if (submenu && !AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(submenu), title.c_str()))
+        DestroyMenu(submenu);
+      continue;
+    }
+    const auto action = entry.find(V("action"));
+    if (action == entry.end()) {
+      AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, title.c_str());
+      continue;
+    }
+    const auto checked = entry.find(V("checked"));
+    UINT flags = MF_STRING;
+    if (checked != entry.end() && std::get<bool>(checked->second)) flags |= MF_CHECKED;
+    commands.push_back(std::get<std::string>(action->second));
+    AppendMenuW(menu, flags, commands.size(), title.c_str());
+  }
+  return menu;
+}
 }  // namespace
 
 bool TrayIcon(HWND hwnd, DWORD action) {
@@ -134,37 +171,49 @@ bool TrayIcon(HWND hwnd, DWORD action) {
   return Shell_NotifyIconW(action, &icon) != FALSE;
 }
 
-void TrayClick(HWND hwnd, Channel* channel, LPARAM message) {
-  if (message == WM_RBUTTONUP) {
-    POINT point{};
-    GetCursorPos(&point);
-    HMENU menu = CreatePopupMenu();
-    AppendMenuW(menu, MF_STRING, 1, L"显示切换器");
-    AppendMenuW(menu, MF_STRING, 2, L"退出");
+void TrayClick(HWND hwnd, Channel* channel, LPARAM message,
+               const flutter::EncodableList& tray_items) {
+  if (message == WM_LBUTTONUP) {
+    ShowWindow(hwnd, SW_RESTORE);
     SetForegroundWindow(hwnd);
-    int choice = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
-                                point.x, point.y, 0, hwnd, nullptr);
-    DestroyMenu(menu);
-    if (choice == 2) {
-      ShowWindow(hwnd, SW_RESTORE);
-      SetForegroundWindow(hwnd);
-      channel->InvokeMethod("exit", nullptr);
-    }
-    if (choice != 1) return;
-  } else if (message != WM_LBUTTONUP) {
     return;
   }
-  ShowWindow(hwnd, SW_RESTORE);
+  if (message != WM_RBUTTONUP) return;
+  POINT point{};
+  if (!GetCursorPos(&point)) return;
+  std::vector<std::string> commands;
+  HMENU menu = BuildTrayMenu(tray_items, commands);
+  if (!menu) return;
   SetForegroundWindow(hwnd);
+  const UINT choice = static_cast<UINT>(TrackPopupMenu(
+      menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY, point.x, point.y, 0, hwnd, nullptr));
+  DestroyMenu(menu);
+  if (!IsWindow(hwnd)) return;
+  PostMessageW(hwnd, WM_NULL, 0, 0);
+  if (!choice || choice > commands.size()) return;
+  const auto& command = commands[choice - 1];
+  if (command == "show" || command == "quit") {
+    ShowWindow(hwnd, SW_RESTORE);
+    SetForegroundWindow(hwnd);
+    if (command == "quit") channel->InvokeMethod("exit", nullptr);
+  } else {
+    channel->InvokeMethod("trayAction", std::make_unique<V>(command));
+  }
 }
 
-void RegisterSwitcher(HWND hwnd, Channel* channel, PanelMotion* motion) {
+void RegisterMuxWing(HWND hwnd, Channel* channel, PanelMotion* motion,
+                     flutter::EncodableList* tray_items) {
+  *tray_items = {
+      V(Map{{V("title"), V("显示主窗口")}, {V("action"), V("show")}}),
+      V(Map{{V("title"), V("退出 MuxWing")}, {V("action"), V("quit")}})};
   TrayIcon(hwnd, NIM_ADD);
-  channel->SetMethodCallHandler([hwnd, motion](const flutter::MethodCall<V>& call,
+  channel->SetMethodCallHandler([hwnd, motion, tray_items](const flutter::MethodCall<V>& call,
                                        std::unique_ptr<flutter::MethodResult<V>> reply) {
     const auto& method = call.method_name();
     const auto& args = std::get<Map>(*call.arguments());
-    if (method == "panel") {
+    if (method == "tray") {
+      *tray_items = std::get<flutter::EncodableList>(args.at(V("items")));
+    } else if (method == "panel") {
       const auto flag = [&args](const char* key) {
         const auto it = args.find(V(key));
         return it != args.end() && std::get<bool>(it->second);
@@ -182,7 +231,7 @@ void RegisterSwitcher(HWND hwnd, Channel* channel, PanelMotion* motion) {
       auto bytes = std::get<Bytes>(args.at(V("data")));
       DATA_BLOB in{static_cast<DWORD>(bytes.size()), bytes.data()}, out{};
       BOOL ok = method == "encrypt"
-        ? CryptProtectData(&in, L"ChatGPT Switcher", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)
+        ? CryptProtectData(&in, L"MuxWing", nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out)
         : CryptUnprotectData(&in, nullptr, nullptr, nullptr, nullptr, CRYPTPROTECT_UI_FORBIDDEN, &out);
       SecureZeroMemory(bytes.data(), bytes.size());
       if (!ok) return reply->Error("keys", "无法使用当前 Windows 账户访问密钥。");

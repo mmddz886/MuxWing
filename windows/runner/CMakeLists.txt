@@ -8,7 +8,7 @@ project(runner LANGUAGES CXX)
 # Any new source files that you add to the application should be added here.
 add_executable(${BINARY_NAME} WIN32
   "flutter_window.cpp"
-  "switcher.cpp"
+  "muxwing.cpp"
   "panel_motion.cpp"
   "main.cpp"
   "utils.cpp"
@@ -47,7 +47,7 @@ include("${FLUTTER_MANAGED_DIR}/ephemeral/generated_config.cmake")
 add_custom_target(compact_helper ALL
   COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>"
   COMMAND "${FLUTTER_ROOT}/bin/cache/dart-sdk/bin/dart.exe" compile exe
-    tool/compact.dart -o "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/SwitcherCompact.exe"
+    tool/compact.dart -o "${CMAKE_CURRENT_BINARY_DIR}/$<CONFIG>/MuxWingCompact.exe"
   WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}/.."
   VERBATIM)
 add_dependencies(${BINARY_NAME} compact_helper)

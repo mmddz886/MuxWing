@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:path/path.dart' as path;
+import 'compact_storage.dart';
 import 'model.dart';
 import 'windows.dart' show atomic;
 
@@ -24,9 +25,11 @@ class CompressionPolicy {
     return CompressionPolicy(m['enabled'], options);
   }
 
+  Json toJson() => {'enabled': enabled, ...options.toJson()};
+
   void save(String root) {
     if (options.threshold < 2 || options.threshold > 95) throw '压缩阈值应为 2 到 95。';
-    atomic(file(root), {'enabled': enabled, ...options.toJson()});
+    atomic(file(root), toJson());
   }
 }
 
@@ -40,7 +43,7 @@ typedef ProgressRow = ({
   String phase,
 });
 
-/// Read only the switcher's own status files. Never inspect official chat
+/// Read only MuxWing's own status files. Never inspect official chat
 /// databases, window focus, sidebar geometry or message contents.
 Future<List<ProgressRow>> compressionProgress(
   Map status,
@@ -58,9 +61,11 @@ Future<List<ProgressRow>> compressionProgress(
     }
     try {
       final file = File(
-        path.join(s['home'], 'switcher-compact', 'status.json'),
+        path.join(compactDirectory(s['home']).path, 'status.json'),
       );
-      if (!await file.exists() || await FileSystemEntity.isLink(file.path)) {
+      if (await FileSystemEntity.isLink(file.parent.path) ||
+          !await file.exists() ||
+          await FileSystemEntity.isLink(file.path)) {
         continue;
       }
       final data = jsonDecode(await file.readAsString());

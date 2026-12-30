@@ -8,10 +8,18 @@ extension _CompressionPanel on _HomeState {
       (profiles.isNotEmpty && profiles.every((p) => p.compact != null));
   CompactOptions get defaults => compression?.options ?? const CompactOptions();
 
-  void saveCompression(CompressionPolicy value) {
+  Future<void> saveCompression(
+    CompressionPolicy value, {
+    bool fromTray = false,
+  }) async {
     try {
       final root = compressionRoot;
       if (root == null) throw '无法定位设置目录，请重新打开 MuxWing。';
+      await call('checkWrite');
+      if (fromTray &&
+          jsonEncode(CompressionPolicy.load(root)) != jsonEncode(compression)) {
+        throw '压缩设置已变化，请重新打开 MuxWing。';
+      }
       value.save(root);
       update(() {
         compression = value;
@@ -21,9 +29,13 @@ extension _CompressionPanel on _HomeState {
           }
         }
       });
-      if (pendingCompression.isNotEmpty) flash('已保存 · 运行中的 API 窗口重开后生效');
+      unawaited(syncTray());
+      if (pendingCompression.isNotEmpty && !fromTray) {
+        flash('已保存 · 运行中的 API 窗口重开后生效');
+      }
     } catch (e) {
       update(() => error = message(e));
+      await revealForTray();
     }
   }
 

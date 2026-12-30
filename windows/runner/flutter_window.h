@@ -7,7 +7,7 @@
 #include <memory>
 
 #include "win32_window.h"
-#include "switcher.h"
+#include "muxwing.h"
 #include "panel_motion.h"
 
 // A window that does nothing but host a Flutter view.
@@ -26,6 +26,7 @@ class FlutterWindow : public Win32Window {
 
  private:
   PanelMotion motion_;
+  flutter::EncodableList tray_items_;
   std::unique_ptr<Channel> channel_;
   // The project to run.
   flutter::DartProject project_;

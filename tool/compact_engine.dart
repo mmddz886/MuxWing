@@ -183,7 +183,7 @@ class CompactEngine {
   final errors = <String>{}, goals = <String>{};
   final plans = <String, Plan>{};
   final _progress = <String, TurnProgress>{};
-  final prefix = 'switcher-compact:${nonce()}:';
+  final prefix = 'muxwing-compact:${nonce()}:';
   final pending = <String, void Function(Packet)>{};
   final starts = <Object, String>{};
   final trust = <String, dynamic>{};

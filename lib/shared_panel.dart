@@ -25,7 +25,7 @@ extension _SharedPanel on _HomeState {
     if (!mounted || hub?.run != prompt.run) return false;
     if (Platform.isMacOS) {
       // The native panel follows the verified aggregate client. Never reveal
-      // the switcher or approve via a fallback if the target disappears.
+      // MuxWing or approve via a fallback if the target disappears.
       final approved = await call('switchConsent', prompt.arguments);
       return mounted && hub?.run == prompt.run && approved == true;
     }
@@ -117,6 +117,7 @@ extension _SharedPanel on _HomeState {
     final int? pid = info(sharedWindow)['pid'];
     if (pid != null) return _manageShared(pid, manage: manage);
     if (manage) return;
+    if (!groupsReady()) return;
     final available = profiles.where((p) => p.hasKey).toList();
     if (available.isEmpty) {
       flash('请先添加带密钥的 API 配置。');
@@ -136,6 +137,17 @@ extension _SharedPanel on _HomeState {
       return;
     }
     final chosen = available.where(cache.hasSelection).toList();
+    // Don't silently route requests to a site excluded in an older version.
+    final legacy = chosen.where((p) => organizer[p.id].paused).toList();
+    if (legacy.isNotEmpty) {
+      final decision = await ask(
+        '接入旧版曾排除的配置？',
+        '以下配置在旧版中未参与聚合。接入后可能向这些站点发送请求。\n\n${legacy.map((p) => "${p.name} · ${p.url}").join("\n")}',
+        ['本次跳过', '本次接入'],
+      );
+      if (decision == null || !mounted || !groupsReady()) return;
+      if (decision == '本次跳过') chosen.removeWhere(legacy.contains);
+    }
     await perform('正在检查 Codex 兼容性…', () async {
       final report = await Compatibility.check(
         await call('catalogCli') as String,

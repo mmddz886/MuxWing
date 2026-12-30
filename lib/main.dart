@@ -6,6 +6,7 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show HitTestResult, RenderMetaData;
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path/path.dart' as path;
@@ -17,12 +18,19 @@ import 'compression.dart';
 import 'model.dart';
 import 'model_cache.dart';
 import 'windows.dart';
+import 'profile_backup.dart';
+import 'usage.dart';
+import 'speed_test.dart';
 
 part 'editor.dart';
 part 'model_panel.dart';
 part 'compression_panel.dart';
 part 'shared_panel.dart';
 part 'history_panel.dart';
+part 'tools_panel.dart';
+part 'tray.dart';
+part 'backup_panel.dart';
+part 'metrics_panel.dart';
 
 const blue = Color(0xff2d5ef0);
 const green = Color(0xff1fb378);
@@ -71,7 +79,7 @@ Widget _selectionBox(bool checked, VoidCallback? toggle) => SizedBox.square(
 void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(
-    Switcher(
+    MuxWing(
       Platform.isWindows
           ? WindowsHost(args).call
           : (method, args) => channel.invokeMethod(method, args),
@@ -80,15 +88,15 @@ void main(List<String> args) {
   );
 }
 
-class Switcher extends StatefulWidget {
+class MuxWing extends StatefulWidget {
   final Backend backend;
   final bool fixedStage;
-  const Switcher(this.backend, {super.key, this.fixedStage = false});
+  const MuxWing(this.backend, {super.key, this.fixedStage = false});
   @override
-  State<Switcher> createState() => _SwitcherState();
+  State<MuxWing> createState() => _MuxWingState();
 }
 
-class _SwitcherState extends State<Switcher> {
+class _MuxWingState extends State<MuxWing> {
   final wide = ValueNotifier(false);
 
   @override
@@ -97,8 +105,7 @@ class _SwitcherState extends State<Switcher> {
     super.dispose();
   }
 
-  // The desktop view normally stays 913 points wide. Limit the Navigator too, so dialogs
-  // and popup menus stay inside the visible window when the drawer is shut.
+  // Clip the Navigator only when the native window hides the prelaid drawer.
   Widget viewport(BuildContext context, Widget? child) {
     final media = MediaQuery.of(context);
     // The native window can reveal the hidden part of the previous frame
@@ -222,7 +229,7 @@ class _SwitcherState extends State<Switcher> {
   );
 }
 
-enum Panel { edit, models, copy, batchDelete }
+enum Panel { edit, models, copy, batchDelete, groups, backup, speed, usage }
 
 class Home extends StatefulWidget {
   final Backend backend;
@@ -239,8 +246,33 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       url = TextEditingController();
   final keyFocus = FocusNode(), nameFocus = FocusNode();
   final shortcutsFocus = FocusNode();
+  final toolsFocus = FocusNode();
+  final toolsController = MenuController();
   final scroll = ScrollController();
+  bool fitsWindow = false;
   String? compressionRoot, selectedProgress;
+  final organizer = Organizer();
+  String groupFilter = '';
+  EdgeDraggingAutoScroller? groupScroller;
+  DragTargetDetails<Object>? groupPointer;
+  final groupDrop = ValueNotifier<_GroupDrop?>(null);
+  bool showAllGroups = false;
+  final toolSelection = <String>{};
+  ProfileBackup? incoming;
+  bool fromRestorePoint = false;
+  bool restoreEmptyGroups = false;
+  String toolNote = '';
+  bool toolFailed = false;
+  final speedResults = <String, SpeedResult>{};
+  final speedChoices = <String, List<String>>{};
+  final speedErrors = <String, String>{}, speedModels = <String, String>{};
+  String? measuring;
+  SpeedTest? speedProbe;
+  int speedRun = 0;
+  UsageReport? report;
+  Pricing pricing = Pricing();
+  int period = 0;
+  bool scanning = false;
   CompressionPolicy? compression;
   List<ProgressRow> progress = [];
   final pendingCompression = <String, int>{};
@@ -251,6 +283,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   bool opening = false, closing = false;
   Widget? preparedEditor;
   bool traceMotion = false;
+  String? traySnapshot;
+  bool trayBusy = false, trayNeedsWindow = false;
   String previewSummary = '隔离预览';
   List<Profile> profiles = [];
   // Reordering the UI must not change the provider order used for routing.
@@ -333,12 +367,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     keyFocus.addListener(() => update());
     channel.setMethodCallHandler((call) async {
-      if (busy.isNotEmpty ||
-          !mounted ||
-          ModalRoute.of(context)?.isCurrent != true) {
+      if (!mounted) return false;
+      // Resize events also apply while a modal route or progress overlay is up.
+      if (call.method == 'fitWindow') {
+        update(() => fitsWindow = call.arguments == true);
+        widget.setWide?.call(fitsWindow || panel != null);
+        return true;
+      }
+      // AppKit owns the quit prompt, including when Flutter is offscreen.
+      if (call.method == 'quitStatus') {
+        return {
+          'busy': busy,
+          'dirty': dirty,
+          'dialog': ModalRoute.of(context)?.isCurrent != true,
+        };
+      }
+      if (busy.isNotEmpty || ModalRoute.of(context)?.isCurrent != true) {
+        if (call.method == 'trayAction') await this.call('reveal');
         return false;
       }
-      if (call.method == 'canQuit') return await leave();
+      if (call.method == 'trayAction' && call.arguments is String) {
+        await runTray(call.arguments as String);
+        return true;
+      }
       if (call.method == 'close' && await leave()) {
         await close(immediate: true);
         await this.call('hide');
@@ -372,6 +423,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void dispose() {
     hub?.stop();
+    speedProbe?.stop();
     timer?.cancel();
     toast?.cancel();
     probe?.stop();
@@ -381,10 +433,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     for (final c in [name, secret, url, query, modelQuery]) {
       c.dispose();
     }
+    stopGroupScroll();
+    groupDrop.dispose();
     scroll.dispose();
     keyFocus.dispose();
     nameFocus.dispose();
     shortcutsFocus.dispose();
+    toolsFocus.dispose();
     super.dispose();
   }
 
@@ -423,6 +478,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       await perform('正在检测 Codex…', checkDesktop);
       if (!mounted || busy.isNotEmpty) return;
       if (desktopAvailable == false) {
+        if (trayNeedsWindow) await revealForTray();
+        if (!mounted) return;
         await showDialog<void>(
           context: context,
           builder: (ctx) => AlertDialog(
@@ -448,9 +505,25 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Future<void> load({bool first = false}) async {
     try {
       final data = await call('load');
+      if (first && mounted && data['fitWindow'] == true) {
+        fitsWindow = true;
+        widget.setWide?.call(true);
+      }
       profiles = [for (final p in data['profiles']) Profile.from(p)];
       compressionRoot = data['compressionRoot'];
-      displayProfiles = orderedProfiles();
+      displayProfiles = compressionRoot == null
+          ? profiles
+          : organizer.orderedProfiles(compressionRoot!, profiles);
+      String? groupError;
+      if (compressionRoot != null) {
+        try {
+          organizer.load(compressionRoot!);
+        } catch (_) {
+          groupError =
+              '无法读取分组，已暂停 API 启动、聚合接入和测速。请检查 profile-groups.json 并重开应用，原文件已保留。';
+        }
+      }
+      if (!groups.contains(groupFilter)) groupFilter = '';
       String? compressionError;
       if (compressionRoot != null) {
         try {
@@ -471,7 +544,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       }
       traceMotion = preview && data['traceMotion'] == true;
       extras = Map<String, String>.from(data['sources'] ?? {});
-      error = compressionError ?? data['warning'] ?? '';
+      error = compressionError ?? groupError ?? data['warning'] ?? '';
       loaded = true;
       if (first) checkDesktop();
       await refresh();
@@ -521,9 +594,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       refreshing = false;
     }
     update();
+    unawaited(syncTray());
   }
 
   void flash(String text) {
+    if (trayNeedsWindow) unawaited(revealForTray());
     toast?.cancel();
     notice = text;
     toast = Timer(const Duration(seconds: 4), () => update(() => notice = ''));
@@ -548,6 +623,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         result(message(e));
       } else {
         error = message(e);
+        await revealForTray();
       }
     } finally {
       update(() => busy = '');
@@ -559,25 +635,30 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     String detail,
     List<String> actions, {
     bool danger = false,
-  }) => showDialog<String>(
-    context: context,
-    builder: (ctx) => AlertDialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
-      scrollable: true,
-      title: Text(title),
-      content: SelectableText(detail),
-      actions: [
-        button('取消', () => Navigator.pop(ctx)),
-        for (final a in actions.reversed)
-          button(
-            a,
-            () => Navigator.pop(ctx, a),
-            primary: a == actions.first,
-            danger: danger,
-          ),
-      ],
-    ),
-  );
+  }) async {
+    if (trayNeedsWindow) await revealForTray();
+    if (!mounted) return null;
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 16),
+        scrollable: true,
+        title: Text(title),
+        content: SelectableText(detail),
+        actions: [
+          button('取消', () => Navigator.pop(ctx)),
+          for (final a in actions.reversed)
+            button(
+              a,
+              () => Navigator.pop(ctx, a),
+              primary: a == actions.first,
+              danger: danger,
+            ),
+        ],
+      ),
+    );
+  }
+
   Future<bool> confirm(
     String title,
     String detail,
@@ -588,6 +669,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       !dirty ||
       await confirm('放弃还没保存的修改？', '继续后，当前面板中未保存的内容将丢失。', '放弃修改', danger: true);
   void reset() {
+    stopGroupScroll();
+    stopSpeed();
+    speedChoices.clear();
+    toolSelection.clear();
+    incoming = null;
+    fromRestorePoint = false;
+    toolNote = '';
+    toolFailed = false;
+    restoreEmptyGroups = false;
+    scanning = false;
     modelProbe?.stop();
     modelProbe = null;
     modelList = null;
@@ -625,6 +716,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Future<bool> show(Panel next) async {
+    if (trayNeedsWindow) await revealForTray();
+    if (!mounted) return false;
     final serial = ++transition;
     final watch = traceMotion ? (Stopwatch()..start()) : null;
     final resize = panel == null || closing;
@@ -661,6 +754,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final serial = ++transition;
     opening = false;
     hideKey();
+    stopSpeed();
     modelProbe?.stop();
     probe?.stop();
     probe = null;
@@ -675,7 +769,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     // A second click can reverse the animation while the old reply is in flight.
     if (!mounted || serial != transition) return;
     reset();
-    widget.setWide?.call(false);
+    widget.setWide?.call(fitsWindow);
     update(() {
       closing = false;
       panel = null;
@@ -694,11 +788,26 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Profile active(Profile p) => find(info(p.id)['active'] ?? '') ?? p;
+  bool groupsReady() {
+    try {
+      if (compressionRoot != null) organizer.requireCurrent(compressionRoot!);
+      return true;
+    } catch (e) {
+      flash(message(e));
+      return false;
+    }
+  }
+
   Future<void> open(Profile? owner) async {
     final id = owner?.id ?? official;
     final state = info(id);
     final p = owner == null ? null : active(owner);
     final editing = panel == Panel.edit && !closing;
+    if (p != null &&
+        (state['pid'] == null || state['stale'] == true) &&
+        !groupsReady()) {
+      return;
+    }
     if (p != null && !p.hasKey) {
       if (editing) {
         flash('请先为「${p.name}」保存 API Key');
@@ -783,7 +892,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         });
       }
       await call('launch', args);
-      if (dirty && p?.id == base.id) flash('已按保存的配置打开，草稿已保留');
+      if (!trayBusy && dirty && p?.id == base.id) {
+        flash('已按保存的配置打开，草稿已保留');
+      }
       await refresh();
     });
   }
@@ -972,30 +1083,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         ),
       );
 
-  Widget sectionHeading(String title, {bool api = false}) => SizedBox(
-    height: 34,
-    child: Row(
-      spacing: 6,
-      children: [
-        Text(
-          title,
-          style: label.copyWith(color: fg, fontWeight: FontWeight.w600),
-        ),
-        if (api && profiles.isNotEmpty)
-          Text('${profiles.length}', style: small.copyWith(color: muted)),
-        if (api && (profiles.length >= 5 || query.text.isNotEmpty)) ...[
-          Expanded(
-            child: Align(
-              alignment: Alignment.centerRight,
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 206),
-                child: searchField(query, '搜索名称或端点'),
-              ),
-            ),
-          ),
-        ],
-      ],
-    ),
+  Widget sectionHeading(String title) => Text(
+    title,
+    style: label.copyWith(color: fg, fontWeight: FontWeight.w600),
   );
 
   String memory(int bytes) => bytes >= 1073741824
@@ -1196,27 +1286,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     );
   }
 
-  File? get orderFile => compressionRoot == null
-      ? null
-      : File(path.join(compressionRoot!, 'profile-order.json'));
-
-  List<Profile> orderedProfiles() {
-    final file = orderFile;
-    if (file == null) return profiles;
-    try {
-      if (FileSystemEntity.isLinkSync(file.path) || !file.existsSync()) {
-        return profiles;
-      }
-      final ids = jsonDecode(file.readAsStringSync()) as List;
-      final remaining = {for (final p in profiles) p.id: p};
-      return [for (final id in ids) ?remaining.remove(id), ...remaining.values];
-    } catch (_) {
-      // Invalid display preferences must not prevent loading the registry.
-      return profiles;
+  Future<void> reorderProfiles(
+    List<int> slots,
+    int from,
+    int to, {
+    String? destination,
+  }) async {
+    final moved = displayProfiles[slots[from]];
+    final changes = <String, ProfileTag>{
+      if (destination != null && destination != organizer[moved.id].group)
+        moved.id: organizer[moved.id].change(group: destination),
+    };
+    if (from == to) {
+      if (changes.isNotEmpty) await saveTags(changes);
+      return;
     }
-  }
-
-  void reorderProfiles(List<int> slots, int from, int to) {
     // Only permute matching slots when the list is filtered.
     final visible = [for (final slot in slots) displayProfiles[slot]];
     visible.insert(to, visible.removeAt(from));
@@ -1225,11 +1309,34 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       next[slots[i]] = visible[i];
     }
     try {
-      final file = orderFile;
-      if (file != null) atomic(file, [for (final p in next) p.id]);
-      update(() => displayProfiles = next);
-    } on FileSystemException {
-      flash('未能保存排序，请检查本地目录权限。');
+      final root = compressionRoot;
+      if (root == null && destination != null) throw '配置目录不可用';
+      if (root != null) {
+        final previous = displayProfiles;
+        final names = organizer.names;
+        await call('checkWrite');
+        if (!mounted ||
+            previous != displayProfiles ||
+            names != organizer.names) {
+          return;
+        }
+        if (destination != null) organizer.requireCurrent(root);
+        organizer.saveOrder(root, next, changes: changes, groups: groups);
+      }
+      update(() {
+        displayProfiles = next;
+        if (destination != null) toolNote = '';
+      });
+      unawaited(syncTray());
+    } catch (e) {
+      final detail = e is FileSystemException
+          ? '未能保存排序，请检查本地目录权限。'
+          : message(e);
+      if (panel == Panel.groups) {
+        toolMessage(detail, failed: true);
+      } else {
+        flash(detail);
+      }
     }
   }
 
@@ -1237,20 +1344,32 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final q = query.text.toLowerCase();
     final slots = [
       for (final (index, p) in displayProfiles.indexed)
-        if (p.name.toLowerCase().contains(q) || p.url.toLowerCase().contains(q))
+        if (inGroup(p) &&
+            (p.name.toLowerCase().contains(q) ||
+                p.url.toLowerCase().contains(q)))
           index,
     ];
-    if (!loaded || slots.isEmpty) {
+    if (loaded && profiles.isNotEmpty && slots.isEmpty) {
+      return SliverFillRemaining(
+        hasScrollBody: false,
+        child: Center(
+          child: Text(
+            '没有匹配的配置',
+            style: small.copyWith(color: muted),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    if (!loaded || profiles.isEmpty) {
       return SliverToBoxAdapter(
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (!loaded)
               Center(child: button('重新加载', () => load(first: true)))
-            else if (profiles.isEmpty)
-              section([row(add: true)])
             else
-              const Center(child: Text('没有匹配的配置', style: small)),
+              section([row(add: true)]),
             if (profiles.isEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -1264,14 +1383,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       );
     }
     const radius = Radius.circular(14);
-    return DecoratedSliver(
+    final rows = DecoratedSliver(
       decoration: BoxDecoration(
         color: sectionColor,
         borderRadius: const BorderRadius.all(radius),
         border: Border.all(color: edge, width: .7),
       ),
       sliver: SliverReorderableList(
-        key: ValueKey(q),
+        key: ValueKey((q, groupFilter)),
         itemCount: slots.length,
         onReorderItem: (from, to) => reorderProfiles(slots, from, to),
         proxyDecorator: (child, index, animation) => Material(
@@ -1312,21 +1431,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         },
       ),
     );
+    return SliverPadding(
+      padding: const EdgeInsets.only(bottom: 6),
+      sliver: rows,
+    );
   }
 
   Widget list(double width) {
-    final running = status.values.where((s) => s['pid'] != null);
-    final total = running.fold<int>(
-      0,
-      (sum, s) => sum + (s['bytes'] as int? ?? 0),
-    );
+    final clients = runningSummary;
     final summary = notice.isNotEmpty
         ? notice
         : preview
         ? previewSummary
-        : running.isEmpty
-        ? '密钥保存在切换器的本地配置目录'
-        : '${running.length} 个客户端运行中${total > 0 ? " · 约 ${memory(total)}" : ""}';
+        : clients.isEmpty
+        ? '密钥保存在 MuxWing 的本地配置目录'
+        : clients;
     return Column(
       children: [
         bar([
@@ -1335,7 +1454,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             child: OverflowBox(
               maxWidth: 38,
               maxHeight: 38,
-              child: Image.asset('assets/switcher.png'),
+              child: Image.asset('assets/muxwing.png'),
             ),
           ),
           const Expanded(
@@ -1345,6 +1464,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               overflow: TextOverflow.ellipsis,
             ),
           ),
+          if (loaded) toolsMenu(),
           button(
             '新增配置',
             loaded ? () => edit() : null,
@@ -1361,7 +1481,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      sectionHeading('订阅入口'),
+                      SizedBox(
+                        height: 34,
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          child: sectionHeading('订阅入口'),
+                        ),
+                      ),
                       section([
                         row(),
                         Divider(
@@ -1373,13 +1499,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         row(shared: true),
                       ]),
                       const SizedBox(height: 4),
-                      sectionHeading('API 配置', api: true),
+                      apiHeading(width - 48),
                     ],
                   ),
                 ),
               ),
               SliverPadding(
-                padding: const EdgeInsets.fromLTRB(24, 0, 24, 6),
+                padding: const EdgeInsets.symmetric(horizontal: 24),
                 sliver: profileRows(compact: width < 452),
               ),
             ],
@@ -1426,7 +1552,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   Icon(
                     notice.isNotEmpty
                         ? Icons.check_circle
-                        : running.isEmpty
+                        : clients.isEmpty
                         ? Icons.lock_outline
                         : Icons.memory,
                     size: 15,
@@ -1494,7 +1620,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                       builder: (_, size) {
                         final split = panel != null && size.maxWidth >= 795;
                         // Fractional Windows DPI can round the native stage by a pixel.
-                        final drawerWidth = split && widget.setWide != null
+                        final drawerWidth = fitsWindow
+                            ? (size.maxWidth * .38).clamp(397.0, 520.0)
+                            : split && widget.setWide != null
                             ? size.maxWidth - 516
                             : 397.0;
                         return Stack(
@@ -1557,6 +1685,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                                     Panel.edit => editor(),
                                                     Panel.models =>
                                                       modelsPanel(),
+                                                    Panel.groups =>
+                                                      groupsPanel(),
+                                                    Panel.speed => speedPanel(),
+                                                    Panel.usage => usagePanel(),
+                                                    Panel.backup =>
+                                                      backupPanel(),
                                                     _ => historyPanel(),
                                                   },
                                             ),

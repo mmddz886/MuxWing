@@ -183,6 +183,30 @@ extension _ModelPanel on _HomeState {
                 '独立窗口和聚合订阅仅显示已选模型。${running ? '重开窗口后生效。' : '勾选后自动保存。'}',
                 style: small.copyWith(color: muted, height: 1.5),
               ),
+              if (list != null && organizer[p.id].wanted.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: button('应用备份勾选', () async {
+                    final matches = organizer[p.id].wanted
+                        .where(list.ids.contains)
+                        .toSet();
+                    if (matches.isEmpty) {
+                      flash('当前站点没有备份中的模型。');
+                      return;
+                    }
+                    if (!await confirm('合并模型勾选？', matches.join('、'), '合并') ||
+                        base.id != p.id ||
+                        !mounted) {
+                      return;
+                    }
+                    selectModels({...list.selected, ...matches});
+                    if (modelList?.selected.containsAll(matches) == true) {
+                      await saveTags({
+                        p.id: organizer[p.id].change(wanted: []),
+                      });
+                    }
+                  }, link: true),
+                ),
               if (modelError.isNotEmpty)
                 Text(
                   modelError,

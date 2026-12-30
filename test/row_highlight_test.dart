@@ -27,7 +27,7 @@ void main() {
           ).toJson(),
       ];
       await tester.pumpWidget(
-        Switcher((method, args) async {
+        MuxWing((method, args) async {
           if (method == 'load') return {'profiles': profiles};
           if (method == 'poll') return {};
           if (method == 'delete' || method == 'previewDelete') fail('勾选不能触发删除');
@@ -73,7 +73,7 @@ void main() {
         url: 'https://example.com',
       );
       await tester.pumpWidget(
-        Switcher((method, args) async {
+        MuxWing((method, args) async {
           if (method == 'load') {
             return {
               'profiles': [profile.toJson()],
@@ -143,7 +143,7 @@ void main() {
     await tester.pumpWidget(
       RepaintBoundary(
         key: key,
-        child: Switcher((method, args) async {
+        child: MuxWing((method, args) async {
           if (method == 'load') {
             return {
               'profiles': [profile.toJson()],
@@ -235,7 +235,7 @@ void main() {
       return null;
     }
 
-    await tester.pumpWidget(Switcher(host, fixedStage: true));
+    await tester.pumpWidget(MuxWing(host, fixedStage: true));
     await tester.pumpAndSettle();
     final bounds = tester.getRect(
       find.ancestor(of: find.text('工作'), matching: find.byType(Ink)).first,
@@ -294,7 +294,7 @@ void main() {
 
     final key = GlobalKey();
     await tester.pumpWidget(
-      RepaintBoundary(key: key, child: Switcher(host, fixedStage: true)),
+      RepaintBoundary(key: key, child: MuxWing(host, fixedStage: true)),
     );
     await tester.pumpAndSettle();
     final title = find.text('添加 API 配置');

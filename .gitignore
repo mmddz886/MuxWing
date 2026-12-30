@@ -56,6 +56,10 @@ app.*.map.json
 *.mobileprovision
 api-keys.json
 profiles.json
+*.muxwing
+*.muxwing.*.tmp
+profile-groups.json
+usage-prices.json
 auth.json
 keys.dat
 *.jsonl

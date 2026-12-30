@@ -18,7 +18,7 @@ final class ChatBridge: @unchecked Sendable {
     private let baseURL: URL
     private let apiKey: String
     private let token: String
-    private let queue = DispatchQueue(label: "local.switcher.chat-bridge")
+    private let queue = DispatchQueue(label: "local.muxwing.chat-bridge")
     private let session: URLSession
     private var listener: NWListener?
     private var peers: [ObjectIdentifier: Peer] = [:]

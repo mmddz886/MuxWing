@@ -22,7 +22,7 @@ import AppKit
   }
   static func main() async throws {
     let app = NSApplication.shared
-    if Bundle.main.bundleIdentifier == "com.bike.switcher.dockfixture" {
+    if Bundle.main.bundleIdentifier == "com.bike.muxwing.dockfixture" {
       app.setActivationPolicy(.regular)
       app.finishLaunching()
       app.applicationIconImage = nil
@@ -39,7 +39,7 @@ import AppKit
     try fm.copyItem(at: Bundle.main.executableURL!, to: binaries.appendingPathComponent("Fixture"))
     let info = [
       "CFBundleName": "Fixture", "CFBundlePackageType": "APPL", "CFBundleExecutable": "Fixture",
-      "CFBundleVersion": "1", "CFBundleIdentifier": "com.bike.switcher.dockfixture",
+      "CFBundleVersion": "1", "CFBundleIdentifier": "com.bike.muxwing.dockfixture",
     ]
     try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
       .write(to: source.appendingPathComponent("Contents/Info.plist"))
@@ -55,7 +55,7 @@ import AppKit
     let resources = source.appendingPathComponent("Contents/Resources")
     try fm.createDirectory(at: resources, withIntermediateDirectories: true)
     let artwork = resources.appendingPathComponent("icon-codex-light.png")
-    try fm.copyItem(at: URL(fileURLWithPath: "assets/switcher.png"), to: artwork)
+    try fm.copyItem(at: URL(fileURLWithPath: "assets/muxwing.png"), to: artwork)
     let shared = await client.prepare(source, owner: Profile(name: "MuxWing"))
     guard shared != source else {
       print("FAIL: shared window ignored the client's Codex artwork")
