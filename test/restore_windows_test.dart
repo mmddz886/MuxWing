@@ -1,6 +1,7 @@
-import 'dart:convert';
+import 'dart:ffi';
 import 'dart:io';
 import 'dart:typed_data';
+import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:muxwing/compression.dart';
 import 'package:muxwing/model.dart';
@@ -8,47 +9,78 @@ import 'package:muxwing/profile_backup.dart';
 import 'package:muxwing/windows.dart';
 import 'package:path/path.dart' as path;
 
-// The Flutter test runner has no native plugin registrar. On Windows, exercise
-// current-user DPAPI with the same null entropy as the desktop runner.
+// Flutter tests have no plugin registrar. Call the same current-user DPAPI
+// functions as the Windows runner without launching a shell for each operation.
+final class _Blob extends Struct {
+  @Uint32()
+  external int length;
+  external Pointer<Uint8> data;
+}
+
+typedef _CryptNative =
+    Int32 Function(
+      Pointer<_Blob>,
+      Pointer<Void>,
+      Pointer<Void>,
+      Pointer<Void>,
+      Pointer<Void>,
+      Uint32,
+      Pointer<_Blob>,
+    );
+typedef _CryptDart =
+    int Function(
+      Pointer<_Blob>,
+      Pointer<Void>,
+      Pointer<Void>,
+      Pointer<Void>,
+      Pointer<Void>,
+      int,
+      Pointer<_Blob>,
+    );
+
 Future<Uint8List> dpapi(String method, Json args) async {
   final operation = switch (method) {
-    'encrypt' => 'Protect',
-    'decrypt' => 'Unprotect',
+    'encrypt' => 'CryptProtectData',
+    'decrypt' => 'CryptUnprotectData',
     _ => throw StateError(method),
   };
-  final process = await Process.start(
-    path.join(
-      Platform.environment['SystemRoot']!,
-      'System32',
-      'WindowsPowerShell',
-      'v1.0',
-      'powershell.exe',
-    ),
-    [
-      '-NoProfile',
-      '-NonInteractive',
-      '-Command',
-      r'''
-    $ErrorActionPreference = "Stop"
-    Add-Type -AssemblyName System.Security
-    $bytes = [Convert]::FromBase64String([Console]::ReadLine())
-    $scope = [System.Security.Cryptography.DataProtectionScope]::CurrentUser
-    $result = [System.Security.Cryptography.ProtectedData]::OPERATION($bytes, $null, $scope)
-    [Console]::WriteLine([Convert]::ToBase64String($result))
-    '''
-          .replaceFirst('OPERATION', operation),
-    ],
-    includeParentEnvironment: false,
-    environment: WindowsHost.processEnvironment(Platform.environment),
-  );
-  final output = process.stdout.transform(utf8.decoder).join();
-  final errors = process.stderr.drain<void>();
-  process.stdin.writeln(base64Encode(args['data']));
-  await process.stdin.close();
-  final exit = await process.exitCode;
-  await errors;
-  if (exit != 0) throw StateError('DPAPI failed ($exit)');
-  return base64Decode((await output).trim());
+  final crypt = DynamicLibrary.open(
+    'crypt32.dll',
+  ).lookupFunction<_CryptNative, _CryptDart>(operation);
+  final localFree = DynamicLibrary.open('kernel32.dll')
+      .lookupFunction<
+        Pointer<Void> Function(Pointer<Void>),
+        Pointer<Void> Function(Pointer<Void>)
+      >('LocalFree');
+  final bytes = args['data'] as Uint8List;
+  return using((arena) {
+    final input = arena<_Blob>();
+    input.ref.length = bytes.length;
+    input.ref.data = arena<Uint8>(bytes.length);
+    input.ref.data.asTypedList(bytes.length).setAll(0, bytes);
+    final output = arena<_Blob>();
+    final description = method == 'encrypt'
+        ? 'MuxWing'.toNativeUtf16(allocator: arena).cast<Void>()
+        : nullptr;
+    const uiForbidden = 1;
+    if (crypt(
+          input,
+          description,
+          nullptr,
+          nullptr,
+          nullptr,
+          uiForbidden,
+          output,
+        ) ==
+        0) {
+      throw StateError('$operation failed');
+    }
+    try {
+      return Uint8List.fromList(output.ref.data.asTypedList(output.ref.length));
+    } finally {
+      localFree(output.ref.data.cast<Void>());
+    }
+  });
 }
 
 void main() {
