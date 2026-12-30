@@ -3,6 +3,7 @@
 </p>
 <h1 align="center">MuxWing 2.0.0</h1>
 <p align="center">在一个 Codex 窗口里选择官方订阅和多个 API，也可以为不同项目分别开窗口。</p>
+<p align="center"><a href="LICENSE">MIT 许可证</a></p>
 
 ## 2.0.0 更新
 
@@ -110,6 +111,14 @@ Mac 版采用本地签名，未经 Apple 公证。内置自动压缩功能需要
 **密钥保存在哪里？**
 
 Mac 版以明文保存在本机的 `~/Library/Application Support/ChatGPT Switcher/api-keys.json`。Windows 版使用当前 Windows 用户的凭据保护密钥。请勿分享配置目录，反馈问题前也请遮住密钥和私人对话。
+
+## 许可证
+
+MuxWing 采用 [MIT 许可证](LICENSE)，适用于本仓库的原创代码和文档，也包括已发布的 [2.0.0 版本](https://github.com/mmddz886/MuxWing/releases/tag/2.0.0)。
+
+你可以免费使用、修改、分发和销售 MuxWing，也可以将它用于闭源商业产品。复制或分发本软件的全部或实质性部分时，须保留版权声明和许可声明。最简单的做法是随副本附上完整的 `LICENSE` 文件。
+
+软件按原样提供，不附带任何担保。第三方依赖、Codex 客户端和 API 服务各自适用其许可证或服务条款。
 
 ---
 
