@@ -1,4 +1,4 @@
-# MuxWing 2.1.0 开发与构建说明
+# MuxWing 2.2.0 开发与构建说明
 
 使用已打包的应用请看[下载与安装](README.md)。
 
@@ -14,7 +14,7 @@
 open -n "build/macos/Build/Products/Release/MuxWing.app" --args --preview
 ```
 
-macOS 支持拖动窗口边缘调整尺寸、系统缩放和全屏。手动调整宽度或全屏后，侧栏在窗口内开合，宽度不足 795 点时切换为单栏。默认紧凑窗口保留 Swift 侧栏动画，左栏宽 516 点，侧栏宽 397 点，完整展开和收起的目标时长分别为 255 和 205 毫秒。开启系统“减弱动态效果”后直接切换。要检查动画，可以在终端运行以下命令，再点击“新增配置”、按 Esc 或在收起途中点击“导入聊天”。这个预览会额外创建三条临时图片配置，方便检查连续点击和状态刷新时图标是否稳定。首次展开期间连续点击“新增配置”只会触发一次展开。按 Esc 可以立即反向收起。预览日志中的 prepare 表示表单提交首帧所需的时间，motion 表示窗口动画耗时，maxGap 表示相邻窗口更新的最长间隔，focusFrame 表示请求输入焦点到下一帧提交的时间。以上时间单位为毫秒。stage 是 Flutter 视图宽度，widths 是逐次采样的窗口宽度。
+macOS 支持拖动窗口边缘调整尺寸、系统缩放和全屏。手动调整宽度或全屏后，侧栏在窗口内开合，宽度不足 795 点时切换为单栏。默认紧凑窗口保留 Swift 侧栏动画，左栏宽 516 点，侧栏宽 397 点，完整展开和收起的目标时长分别为 255 和 205 毫秒。开启系统“减弱动态效果”后直接切换。要检查动画，可以在终端运行以下命令，再按 ⌘N、按 Esc 或在收起途中点击“导入聊天”。这个预览会额外创建三条临时图片配置，方便检查连续点击和状态刷新时图标是否稳定。首次展开期间连续点击“新增配置”只会触发一次展开。按 Esc 可以立即反向收起。预览日志中的 prepare 表示表单提交首帧所需的时间，motion 表示窗口动画耗时，maxGap 表示相邻窗口更新的最长间隔，focusFrame 表示请求输入焦点到下一帧提交的时间。以上时间单位为毫秒。stage 是 Flutter 视图宽度，widths 是逐次采样的窗口宽度。
 
 ```sh
 "build/macos/Build/Products/Release/MuxWing.app/Contents/MacOS/MuxWing" --preview --trace-motion
@@ -24,13 +24,13 @@ macOS 支持拖动窗口边缘调整尺寸、系统缩放和全屏。手动调�
 
 在 Windows 上安装 Flutter、Visual Studio 2022 的“使用 C++ 的桌面开发”工作负载、Windows SDK 以及 [Inno Setup 6.7.1](https://github.com/jrsoftware/issrc/releases/tag/is-6_7_1)。自定义安装路径可设置环境变量 `ISCC` 指向 `ISCC.exe`。如果缺少简体中文语言包，打包脚本会下载指定版本并校验 SHA-256。建议解压到短路径，如 C:\src\muxwing。用命令提示符执行 `build_windows.cmd`。脚本会把 x64 Visual C++ 运行库和应用一起打入 `dist\MuxWing-Windows-x64-Setup.exe` 和 `dist\MuxWing-Windows-x64.zip`。免安装版请完整解压后运行。
 
-安装版使用固定的 AppId，安装到 `%LOCALAPPDATA%\Programs\MuxWing`，与用户数据目录分开。安装或卸载前请等任务完成，退出正在使用压缩助手的客户端，再从托盘退出 MuxWing。安装程序检查主程序和隔离预览的运行锁，不强制结束进程。卸载仅移除已安装的文件和快捷方式。
+安装版使用固定的 AppId，安装到 `%LOCALAPPDATA%\Programs\MuxWing`，与用户数据目录分开。安装或卸载前请等任务完成，退出正在使用压缩助手的客户端，再从托盘退出 MuxWing。安装程序检查主程序和隔离预览的运行锁，不强制结束进程。卸载移除已安装的文件、快捷方式和指向该安装目录的登录启动项，保留用户数据。
 
 #### Windows 侧栏动画验收
 
 构建完成后双击工程目录里的 `preview_windows.cmd`。该脚本会运行刚构建的 Release 版本，使用临时配置目录和独立的预览窗口，不会启动真实客户端。也可以从已解压的发布目录运行 `MuxWing.exe --preview --trace-motion`。正常启动不显示性能读数。
 
-1. 首次连续点击四次“新增配置”。左侧列表应保持原位，侧栏只展开一次，名称输入框在展开完成后获得焦点。按 Esc 收回。
+1. 首次连续按四次 ⌘N 或 Ctrl+N。左侧列表应保持原位，侧栏只展开一次，名称输入框在展开完成后获得焦点。按 Esc 收回。
 2. 展开一半时按 Esc，再立即点“导入聊天”。窗口应从当前宽度平滑反向，最后停在导入面板。
 3. 拖到屏幕右侧再开合，确认窗口边缘稳定，收起后回到原位。若有不同缩放比例的显示器，跨屏拖动后再试一次。可用宽度不足时窗口会向左展开或移动内容以优先显示右侧表单。可用宽度不足 516 个逻辑像素时改用单栏。
 4. 预览窗口左栏底部显示最近一次动画用时和最长窗口更新间隔。完整展开目标约 255 ms，收起约 205 ms，反向操作按剩余距离缩短。间隔是应用更新窗口的时间差，屏幕实际呈现还受系统合成器、显卡和负载影响。关闭 Windows 的动画效果后，面板应直接切换。
@@ -40,7 +40,7 @@ macOS 支持拖动窗口边缘调整尺寸、系统缩放和全屏。手动调�
 
 ## 发布
 
-开发分支为 `dev_2.1.0`，应用版本由 `pubspec.yaml` 中的 `version` 定义。将发布内容合入 `main` 后，在 [Publish MuxWing](https://github.com/mmddz886/MuxWing/actions/workflows/release.yml) 中点击 Run workflow，选择 `main` 并填写 `2.1.0`。也可以推送匹配的数字标签，不加 `v` 前缀。两种方式任选一种。
+开发分支为 `dev_2.2.0`，应用版本由 `pubspec.yaml` 中的 `version` 定义。将发布内容合入 `main` 后，在 [Publish MuxWing](https://github.com/mmddz886/MuxWing/actions/workflows/release.yml) 中点击 Run workflow，选择 `main` 并填写 `2.2.0`。也可以推送匹配的数字标签，不加 `v` 前缀。两种方式任选一种。
 
 两个平台都通过测试与打包后，工作流会检查 macOS 的 DMG 和 ZIP、Windows 的 EXE 和 ZIP，生成包含四项摘要的 `SHA256SUMS.txt`，再一并发布 Release。手动从 `main` 发布时会为实际构建的提交创建标签。请勿复用已发布的版本号。
 

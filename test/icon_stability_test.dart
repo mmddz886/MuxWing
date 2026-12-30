@@ -4,6 +4,7 @@ import 'package:muxwing/main.dart';
 import 'package:muxwing/model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'profile_settings.dart';
 
 void main() {
   testWidgets('三张自定义图标在连续点击、输入、轮询和收起时复用图片', (tester) async {
@@ -70,9 +71,8 @@ void main() {
       expect(icons(), initial, reason: '每一帧必须沿用同一张图片，不能先清空再异步解码');
     }
 
-    final add = find.text('新增配置').first;
     for (var i = 0; i < 4; i++) {
-      await tester.tap(add);
+      await pressNewProfile(tester);
       await frame();
       await frame();
     }

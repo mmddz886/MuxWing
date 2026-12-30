@@ -46,3 +46,16 @@ Name: "{userdesktop}\MuxWing"; Filename: "{app}\MuxWing.exe"; Tasks: desktopicon
 
 [Run]
 Filename: "{app}\MuxWing.exe"; Description: "启动 MuxWing"; Flags: nowait postinstall skipifsilent
+
+[Code]
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+const
+  RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+var
+  Command: String;
+begin
+  if CurUninstallStep = usUninstall then
+    if RegQueryStringValue(HKCU, RunKey, 'MuxWing', Command) then
+      if CompareText(Command, '"' + ExpandConstant('{app}\MuxWing.exe') + '"') = 0 then
+        RegDeleteValue(HKCU, RunKey, 'MuxWing');
+end;

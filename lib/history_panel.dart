@@ -379,7 +379,11 @@ extension _HistoryPanel on _HomeState {
                 space,
                 Align(
                   alignment: Alignment.centerLeft,
-                  child: button('新增配置', () => edit(), primary: true),
+                  child: button(
+                    '前往设置',
+                    () => openTool(Panel.settings),
+                    primary: true,
+                  ),
                 ),
               ] else ...[
                 picker('聊天来源', sources..remove(to), from, (s) => from = s),

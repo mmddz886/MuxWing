@@ -49,6 +49,7 @@ extension _Tray on _HomeState {
             : summary,
       },
       {'title': '显示主窗口', 'action': 'show'},
+      {'title': '快捷切换', 'action': 'quick'},
       {},
       client('官方订阅', official, 'official'),
       client('聚合订阅', sharedWindow, 'shared'),
@@ -75,6 +76,7 @@ extension _Tray on _HomeState {
         'action': compressionOn ? 'compression:off' : 'compression:on',
       },
       {'title': '用量统计', 'action': 'usage'},
+      {'title': '设置', 'action': 'settings'},
       {},
       {'title': '退出 MuxWing', 'action': 'quit'},
     ];
@@ -110,6 +112,12 @@ extension _Tray on _HomeState {
     trayBusy = trayNeedsWindow = true;
     try {
       switch (action) {
+        case 'quick':
+          await revealForTray();
+          if (mounted) await quickSwitch();
+        case 'settings':
+          await revealForTray();
+          if (mounted) await openTool(Panel.settings);
         case 'usage':
           await revealForTray();
           if (mounted) await openTool(Panel.usage);

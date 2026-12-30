@@ -509,6 +509,13 @@ extension _Editor on _HomeState {
     },
   );
   Widget header(String title, {Widget? trailing}) => bar([
+    if (openedFromSettings)
+      IconButton(
+        tooltip: '返回设置',
+        style: panelButtonStyle,
+        onPressed: testing ? null : () => openTool(Panel.settings),
+        icon: const Icon(Icons.chevron_left_rounded, size: 20),
+      ),
     Expanded(
       child: Text(title, style: heading, overflow: TextOverflow.ellipsis),
     ),

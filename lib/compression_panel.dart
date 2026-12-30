@@ -169,6 +169,10 @@ extension _CompressionPanel on _HomeState {
         : !compressionOn
         ? '所有 API 模型 · 官方订阅除外'
         : '等待 API 会话 · 官方订阅除外';
+    // Keep the same space when a poll temporarily returns no session.
+    const trackGap = 6.0, trackHeight = 3.0;
+    final lineHeight =
+        MediaQuery.textScalerOf(context).scale(label.fontSize!) * label.height!;
     final warning = row?.phase == 'error';
     final color = warning ? Colors.orange : green;
     String description(ProgressRow r) =>
@@ -201,6 +205,7 @@ extension _CompressionPanel on _HomeState {
                     Flexible(
                       child: Text(
                         '  · 重开后生效',
+                        maxLines: 1,
                         style: small.copyWith(color: Colors.orange),
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -235,77 +240,97 @@ extension _CompressionPanel on _HomeState {
                 ],
               ),
               const SizedBox(height: 4),
-              if (row == null)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    hint,
-                    style: small.copyWith(color: muted),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                )
-              else ...[
-                Row(
-                  children: [
-                    Expanded(
-                      child: progress.length < 2
-                          ? Text(
-                              row.name,
-                              style: small.copyWith(color: muted),
-                              overflow: TextOverflow.ellipsis,
-                            )
-                          : PopupMenuButton<String>(
-                              tooltip: '选择查看的 API 会话',
-                              onSelected: (v) =>
-                                  update(() => selectedProgress = v),
-                              itemBuilder: (_) => [
-                                const PopupMenuItem(
-                                  value: '',
-                                  child: Text('跟随最近生成的会话', style: label),
+              SizedBox(
+                height: lineHeight.ceilToDouble() + trackGap + trackHeight,
+                child: row == null
+                    ? Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          hint,
+                          style: small.copyWith(color: muted),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      )
+                    : Column(
+                        children: [
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: progress.length < 2
+                                      ? Text(
+                                          row.name,
+                                          style: small.copyWith(color: muted),
+                                          overflow: TextOverflow.ellipsis,
+                                        )
+                                      : PopupMenuButton<String>(
+                                          tooltip: '选择查看的 API 会话',
+                                          onSelected: (v) => update(
+                                            () => selectedProgress = v,
+                                          ),
+                                          itemBuilder: (_) => [
+                                            const PopupMenuItem(
+                                              value: '',
+                                              child: Text(
+                                                '跟随最近生成的会话',
+                                                style: label,
+                                              ),
+                                            ),
+                                            for (final r in progress)
+                                              PopupMenuItem(
+                                                value: r.id,
+                                                child: Text(
+                                                  '${description(r)}  ·  ${r.count}/${r.threshold}',
+                                                  style: small,
+                                                ),
+                                              ),
+                                          ],
+                                          child: Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  description(row),
+                                                  style: small.copyWith(
+                                                    color: muted,
+                                                  ),
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                ),
+                                              ),
+                                              Icon(
+                                                Icons.expand_more,
+                                                size: 15,
+                                                color: muted,
+                                              ),
+                                            ],
+                                          ),
+                                        ),
                                 ),
-                                for (final r in progress)
-                                  PopupMenuItem(
-                                    value: r.id,
-                                    child: Text(
-                                      '${description(r)}  ·  ${r.count}/${r.threshold}',
-                                      style: small,
-                                    ),
-                                  ),
+                                gap,
+                                Text(
+                                  '${row.count} / ${row.threshold}',
+                                  style: label,
+                                ),
+                                gap,
+                                Text(
+                                  state,
+                                  style: small.copyWith(color: color),
+                                ),
                               ],
-                              child: Row(
-                                children: [
-                                  Flexible(
-                                    child: Text(
-                                      description(row),
-                                      style: small.copyWith(color: muted),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  Icon(
-                                    Icons.expand_more,
-                                    size: 15,
-                                    color: muted,
-                                  ),
-                                ],
-                              ),
                             ),
-                    ),
-                    gap,
-                    Text('${row.count} / ${row.threshold}', style: label),
-                    gap,
-                    Text(state, style: small.copyWith(color: color)),
-                  ],
-                ),
-                const SizedBox(height: 6),
-                LinearProgressIndicator(
-                  value: (row.count / row.threshold).clamp(0, 1),
-                  minHeight: 3,
-                  color: color,
-                  backgroundColor: fg.withValues(alpha: .07),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ],
+                          ),
+                          const SizedBox(height: trackGap),
+                          LinearProgressIndicator(
+                            value: (row.count / row.threshold).clamp(0, 1),
+                            minHeight: trackHeight,
+                            color: color,
+                            backgroundColor: fg.withValues(alpha: .07),
+                            borderRadius: BorderRadius.circular(3),
+                          ),
+                        ],
+                      ),
+              ),
             ],
           ),
         ),

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show PointerDeviceKind;
 import 'package:muxwing/model_cache.dart';
@@ -8,55 +7,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:muxwing/main.dart';
 import 'package:muxwing/model.dart';
 
-class _CatalogServer extends HttpOverrides {
-  final requests = <Uri>[];
-  var response = Completer<HttpClientResponse>();
+import 'fake_http.dart';
 
-  @override
-  HttpClient createHttpClient(SecurityContext? context) => _Client(this);
-}
-
-class _Client extends Fake implements HttpClient {
-  _Client(this.server);
-  final _CatalogServer server;
-
-  @override
-  set connectionTimeout(Duration? value) {}
-  @override
-  Future<HttpClientRequest> getUrl(Uri url) async {
-    server.requests.add(url);
-    return _Request(server.response.future);
-  }
-
-  @override
-  void close({bool force = false}) {}
-}
-
-class _Request extends Fake implements HttpClientRequest {
-  _Request(this.response);
-  final Future<HttpClientResponse> response;
-
-  @override
-  set followRedirects(bool value) {}
-  @override
-  final HttpHeaders headers = _Headers();
-  @override
-  Future<HttpClientResponse> close() => response;
-}
-
-class _Headers extends Fake implements HttpHeaders {
-  @override
-  void set(String name, Object value, {bool preserveHeaderCase = false}) {}
-}
-
-class _Response extends StreamView<List<int>> implements HttpClientResponse {
-  _Response(this.statusCode)
-    : super(Stream.value(utf8.encode('{"data":[{"id":"demo-chat"}]}')));
-  @override
-  final int statusCode;
-  @override
-  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
-}
+import 'profile_settings.dart';
 
 void main() {
   testWidgets('拖动 API 行保存顺序，筛选时仅重排匹配项，编辑草稿保持不变', (tester) async {
@@ -128,7 +81,7 @@ void main() {
     await tester.enterText(find.byType(TextField), '');
     await tester.pumpAndSettle();
     expect(order(), ['生产甲', '开发丙', '开发乙', '生产乙', '开发甲']);
-    await tester.tap(find.byTooltip('编辑开发乙'));
+    await editProfile(tester, '开发乙');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).at(1), '未保存的名称');
     await move('开发乙', -76);
@@ -213,7 +166,7 @@ void main() {
       final dir = Directory.systemTemp.createTempSync();
       addTearDown(() => dir.deleteSync(recursive: true));
       final previous = HttpOverrides.current;
-      final server = _CatalogServer();
+      final server = FakeHttpServer();
       HttpOverrides.global = server;
       addTearDown(() => HttpOverrides.global = previous);
       Json? saved;
@@ -246,8 +199,7 @@ void main() {
         }, fixedStage: true),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('新增配置').first);
-      await tester.pumpAndSettle();
+      await addProfile(tester);
       final fields = find.byType(TextField);
       await tester.enterText(fields.first, '新站点');
       await tester.enterText(fields.at(1), 'demo-key');
@@ -264,11 +216,11 @@ void main() {
       expect(find.byType(AlertDialog), findsNothing);
       expect(resolved, [saved]);
       expect(server.requests, [Uri.parse('https://example.com/v1/models')]);
-      server.response.complete(_Response(code));
+      server.response.complete(FakeHttpResponse(code));
       await tester.pumpAndSettle();
       expect(actions, isNot(contains('closed')));
       expect(actions, isNot(contains('launch')));
-      expect(find.byTooltip('编辑新站点'), findsOneWidget);
+      expect(find.byTooltip('打开新站点'), findsOneWidget);
       if (code == 200) {
         expect(find.text('0 / 1'), findsOneWidget);
         expect(find.text('已选 0 / 1'), findsOneWidget);
@@ -277,7 +229,7 @@ void main() {
         await tester.tap(find.text('完成'));
         await tester.pumpAndSettle();
         expect(find.text('0 / 1'), findsOneWidget);
-        await tester.tap(find.byTooltip('编辑新站点'));
+        await editProfile(tester, '新站点');
         await tester.pumpAndSettle();
         await tester.tap(find.text('保存'));
         await tester.pumpAndSettle();
@@ -290,7 +242,7 @@ void main() {
         expect(find.text('选择模型'), findsOneWidget);
         expect(find.text('读取失败'), findsOneWidget);
         server.response = Completer<HttpClientResponse>()
-          ..complete(_Response(200));
+          ..complete(FakeHttpResponse(200));
         await tester.tap(find.text('重新读取'));
         await tester.pumpAndSettle();
         expect(find.text('0 / 1'), findsOneWidget);
@@ -348,7 +300,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       }, fixedStage: true),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('编辑测试'));
+    await editProfile(tester, '测试');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '草稿');
     await tester.tap(find.byTooltip('打开测试'));
@@ -373,95 +325,87 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
   }, skip: Platform.isWindows);
 
   for (final scale in [1.0, 1.25]) {
-    testWidgets(
-      '配置搜索与模型筛选的提示、输入及清除按钮始终居中 $scale',
-      (tester) async {
-        tester.view.devicePixelRatio = 2;
-        tester.view.physicalSize = const Size(1826, 1168);
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final dispatcher = tester.binding.platformDispatcher;
-        dispatcher.textScaleFactorTestValue = scale;
-        addTearDown(dispatcher.clearTextScaleFactorTestValue);
-        final dir = Directory.systemTemp.createTempSync();
-        addTearDown(() => dir.deleteSync(recursive: true));
-        final profiles = [
-          for (final name in ['日常', '开发', '测试', '个人', '评审'])
-            Profile(
-              id: uuid(),
-              revision: uuid(),
-              name: name,
-              url: 'https://example.com',
-              keyID: uuid(),
-            ),
-        ];
-        final cache = ModelCache(dir.path);
-        cache.save(profiles.first, 'demo-key', ModelList(['solo'], false));
-        cache.save(
-          profiles.last,
-          'demo-key',
-          ModelList(['sol', 'astra'], false),
-        );
-        await tester.pumpWidget(
-          MuxWing((method, args) async {
-            if (method == 'load') {
-              return {
-                'profiles': profiles.map((p) => p.toJson()).toList(),
-                'compressionRoot': dir.path,
-              };
-            }
-            if (method == 'poll') return {};
-            if (method == 'resolve') return 'demo-key';
-            return null;
-          }, fixedStage: true),
-        );
-        await tester.pumpAndSettle();
-        expect(find.text('全部'), findsNothing);
-        await tester.tap(find.text('评审'));
-        await tester.pumpAndSettle();
-        for (final (index, hint, query) in [
-          (0, '搜索名称或端点', '日常'),
-          (1, '筛选模型', 'ASTRA'),
-        ]) {
-          final search = find.byIcon(Icons.search).at(index);
-          final field = find.byType(TextField).at(index);
-          final y = tester.getCenter(search).dy;
-          void centered(Finder part) =>
-              expect(tester.getCenter(part).dy, closeTo(y, .5), reason: hint);
-          centered(find.text(hint));
-          await tester.tap(field);
-          await tester.pumpAndSettle();
-          centered(find.text(hint));
-          await tester.enterText(field, query);
-          await tester.pumpAndSettle();
-          centered(
-            find.descendant(of: field, matching: find.byType(EditableText)),
-          );
-          centered(find.byIcon(Icons.cancel));
-          if (index == 1) {
-            expect(find.text('astra'), findsOneWidget);
-            expect(find.text('sol'), findsNothing);
+    testWidgets('配置搜索与模型筛选的提示、输入及清除按钮始终居中 $scale', (tester) async {
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(1826, 1168);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final dispatcher = tester.binding.platformDispatcher;
+      dispatcher.textScaleFactorTestValue = scale;
+      addTearDown(dispatcher.clearTextScaleFactorTestValue);
+      final dir = Directory.systemTemp.createTempSync();
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final profiles = [
+        for (final name in ['日常', '开发', '测试', '个人', '评审'])
+          Profile(
+            id: uuid(),
+            revision: uuid(),
+            name: name,
+            url: 'https://example.com',
+            keyID: uuid(),
+          ),
+      ];
+      final cache = ModelCache(dir.path);
+      cache.save(profiles.first, 'demo-key', ModelList(['solo'], false));
+      cache.save(profiles.last, 'demo-key', ModelList(['sol', 'astra'], false));
+      await tester.pumpWidget(
+        MuxWing((method, args) async {
+          if (method == 'load') {
+            return {
+              'profiles': profiles.map((p) => p.toJson()).toList(),
+              'compressionRoot': dir.path,
+            };
           }
-          await tester.tap(find.byIcon(Icons.cancel));
-          await tester.pumpAndSettle();
-          centered(find.text(hint));
-          expect(find.byIcon(Icons.cancel), findsNothing);
+          if (method == 'poll') return {};
+          if (method == 'resolve') return 'demo-key';
+          return null;
+        }, fixedStage: true),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('全部'), findsNothing);
+      await tester.tap(find.text('评审'));
+      await tester.pumpAndSettle();
+      for (final (index, hint, query) in [
+        (0, '搜索名称或端点', '日常'),
+        (1, '筛选模型', 'ASTRA'),
+      ]) {
+        final search = find.byIcon(Icons.search).at(index);
+        final field = find.byType(TextField).at(index);
+        final y = tester.getCenter(search).dy;
+        void centered(Finder part) =>
+            expect(tester.getCenter(part).dy, closeTo(y, .5), reason: hint);
+        centered(find.text(hint));
+        await tester.tap(field);
+        await tester.pumpAndSettle();
+        centered(find.text(hint));
+        await tester.enterText(field, query);
+        await tester.pumpAndSettle();
+        centered(
+          find.descendant(of: field, matching: find.byType(EditableText)),
+        );
+        centered(find.byIcon(Icons.cancel));
+        if (index == 1) {
+          expect(find.text('astra'), findsOneWidget);
+          expect(find.text('sol'), findsNothing);
         }
-        expect(find.text('sol'), findsOneWidget);
-        await tester.tap(find.text('日常'));
-        await tester.pumpAndSettle();
-        expect(find.text('筛选模型'), findsOneWidget);
-        await tester.enterText(find.byType(TextField).last, 'astra');
-        await tester.pumpAndSettle();
-        expect(find.text('没有匹配的模型'), findsOneWidget);
         await tester.tap(find.byIcon(Icons.cancel));
         await tester.pumpAndSettle();
-        expect(find.text('solo'), findsOneWidget);
-        expect(find.text('筛选模型'), findsOneWidget);
-        await tester.pumpWidget(const SizedBox());
-      },
-      variant: TargetPlatformVariant.only(TargetPlatform.macOS),
-    );
+        centered(find.text(hint));
+        expect(find.byIcon(Icons.cancel), findsNothing);
+      }
+      expect(find.text('sol'), findsOneWidget);
+      await tester.tap(find.text('日常'));
+      await tester.pumpAndSettle();
+      expect(find.text('筛选模型'), findsOneWidget);
+      await tester.enterText(find.byType(TextField).last, 'astra');
+      await tester.pumpAndSettle();
+      expect(find.text('没有匹配的模型'), findsOneWidget);
+      await tester.tap(find.byIcon(Icons.cancel));
+      await tester.pumpAndSettle();
+      expect(find.text('solo'), findsOneWidget);
+      expect(find.text('筛选模型'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
 
   testWidgets('配置行选模型并自动保存，打开和编辑独立，按站点隔离选择', (tester) async {
@@ -511,8 +455,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
 
     expect(find.text('0 / 15'), findsNWidgets(2));
     final open = find.byTooltip('打开日常');
-    final edit = find.byTooltip('编辑日常');
-    expect(tester.getCenter(open).dx, lessThan(tester.getCenter(edit).dx));
+    expect(find.byTooltip('编辑日常'), findsNothing);
     Color? actionColor(Finder action) => tester
         .widget<TextButton>(
           find.descendant(of: action, matching: find.byType(TextButton)),
@@ -524,7 +467,6 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       actionColor(open),
       Theme.of(tester.element(open)).colorScheme.primary,
     );
-    expect(actionColor(edit), actionColor(open));
     expect(find.byIcon(Icons.refresh_rounded), findsNothing);
     await tap(find.text('0 / 15').first);
     expect(find.text('已选 0 / 15'), findsOneWidget);
@@ -546,7 +488,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
     expect(find.text('0 / 15'), findsOneWidget);
     await tap(find.text('日常'));
     expect(find.text('已选 2 / 15'), findsOneWidget);
-    await tap(edit);
+    await editProfile(tester, '日常');
     expect(find.text('编辑配置'), findsOneWidget);
     await tap(find.byTooltip('打开开发'));
     expect(find.text('编辑配置'), findsOneWidget);
@@ -651,10 +593,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       final apiButtons = find.widgetWithText(TextButton, '打开').hitTestable();
       expect(apiButtons, findsNWidgets(6));
       expect(find.text('打开').hitTestable(), findsNWidgets(8));
-      expect(
-        find.widgetWithText(TextButton, '编辑').hitTestable(),
-        findsNWidgets(6),
-      );
+      expect(find.text('编辑'), findsNothing);
       expect(find.text('未运行'), findsNothing);
       expect(find.text('—'), findsNothing);
       await tap('API 配置');
@@ -676,7 +615,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       await tap('取消');
       expect(find.text('站点2'), findsNWidgets(2));
       expect(find.text('站点3'), findsNothing);
-      await tester.tap(find.byTooltip('编辑站点2'));
+      await editProfile(tester, '站点2');
       await tester.pumpAndSettle();
       await tester.enterText(find.byType(TextField).at(1), '尚未保存');
       await tap('API 配置');
@@ -686,7 +625,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       await tap('取消');
       await tap('放弃修改');
       expect(tester.getSize(scaffold), const Size(516, 584));
-      await tap('新增配置');
+      await addProfile(tester);
       expect(find.text('API 端点'), findsOneWidget);
       await tap('取消');
 

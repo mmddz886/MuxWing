@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'package:flutter/cupertino.dart' show CupertinoSwitch;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -10,8 +11,10 @@ import 'package:muxwing/model.dart';
 import 'package:muxwing/model_cache.dart';
 import 'dart:ui' as ui;
 
+import 'profile_settings.dart';
+
 void main() {
-  testWidgets('窄双栏放大字体时保留运行状态、名称和操作，悬停可查看内存', (tester) async {
+  testWidgets('窄双栏放大字体时保留名称和运行状态，编辑入口在设置中', (tester) async {
     tester.view.physicalSize = const Size(795, 584);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -20,7 +23,7 @@ void main() {
     dispatcher.textScaleFactorTestValue = 1.25;
     addTearDown(dispatcher.clearTextScaleFactorTestValue);
     final profile = Profile(
-      name: '开发环境',
+      name: '开发环境的长配置名称用于验证窄窗口布局',
       id: uuid(),
       revision: uuid(),
       url: 'https://example.com',
@@ -42,12 +45,17 @@ void main() {
       }),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('编辑开发环境'));
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('1.00 GiB'), findsOneWidget);
+    await editProfile(tester, profile.name);
+    expect(find.text('1.00 GiB').hitTestable(), findsOneWidget);
     expect(find.text('运行中').hitTestable(), findsOneWidget);
-    expect(find.text('开发环境').first.hitTestable(), findsOneWidget);
-    expect(find.byTooltip('打开开发环境').hitTestable(), findsOneWidget);
+    final name = find.text(profile.name).first;
+    expect(name.hitTestable(), findsOneWidget);
+    final count = tester.getRect(find.text('未读取'));
+    expect(count.left, closeTo(tester.getTopRight(name).dx + 8, .5));
+    expect(count.right, lessThan(tester.getTopLeft(find.text('运行中')).dx));
+    expect(find.byTooltip('打开${profile.name}'), findsNothing);
+    expect(find.byTooltip('切回${profile.name}').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('编辑${profile.name}'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -80,6 +88,7 @@ void main() {
         ModelList(ids, false, ids.take(selected).toSet()),
       );
     }
+    var showProgress = true;
     final snapshot = File('${dir.path}/muxwing-compact/status.json')
       ..createSync(recursive: true);
     void writeProgress() => snapshot.writeAsStringSync(
@@ -135,7 +144,7 @@ void main() {
                 'bytes': 1342177280,
                 'home': dir.path,
                 'active': profiles.last.id,
-                'compactRun': 'mock',
+                if (showProgress) 'compactRun': 'mock',
               },
             };
           }
@@ -152,18 +161,22 @@ void main() {
     }
     await tester.pumpAndSettle();
     expect(find.text('38 / 90'), findsOneWidget);
-    final countRight = tester.getTopRight(find.text('1 / 1')).dx;
-    for (final (selected, total) in counts) {
+    for (final (index, (selected, total)) in counts.indexed) {
       final count = find.text('$selected / $total');
       expect(count, findsOneWidget);
       expect(
         tester.widget<Text>(count).style!.fontSize,
         lessThan(small.fontSize!),
       );
-      expect(tester.getTopRight(count).dx, closeTo(countRight, .5));
+      final name = tester.getRect(find.text(profiles[index].name));
+      expect(tester.getTopLeft(count).dx, closeTo(name.right + 8, .5));
+      expect(tester.getCenter(count).dy, closeTo(name.center.dy, .5));
     }
     expect(find.text('未读取'), findsOneWidget);
-    expect(tester.getTopRight(find.text('未读取')).dx, closeTo(countRight, .5));
+    expect(
+      tester.getTopLeft(find.text('未读取')).dx,
+      closeTo(tester.getTopRight(find.text('评审')).dx + 8, .5),
+    );
     // Counts with different digit lengths and missing data must not move
     // the runtime indicators or misalign the actions on a running row.
     final statuses = find.text('运行中');
@@ -181,8 +194,7 @@ void main() {
         statuses.at(index),
         find.text(usage),
         find.text(count),
-        find.byTooltip('打开$name'),
-        find.byTooltip('编辑$name'),
+        find.byTooltip('切回$name'),
       ]) {
         expect(tester.getCenter(item).dy, closeTo(y, .5));
       }
@@ -191,8 +203,9 @@ void main() {
     expect(find.text('搜索名称或端点'), findsOneWidget);
     expect(
       find.widgetWithText(TextButton, '打开').hitTestable(),
-      findsNWidgets(6),
+      findsNWidgets(3),
     );
+    expect(find.text('编辑'), findsNothing);
     expect(find.text('未运行'), findsNothing);
     expect(find.text('—'), findsNothing);
     expect(find.text('订阅入口'), findsOneWidget);
@@ -239,11 +252,28 @@ void main() {
         image.dispose();
       });
     }
+    Rect cardRect() => tester.getRect(
+      find
+          .ancestor(of: find.text('自动压缩'), matching: find.byType(Material))
+          .first,
+    );
+    final initialCard = cardRect();
     await tester.tap(find.byTooltip('选择查看的 API 会话'));
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('11/90'));
     await tester.pumpAndSettle();
     expect(find.text('11 / 90'), findsOneWidget);
+    expect(cardRect(), initialCard);
+    showProgress = false;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('等待 API 会话'), findsOneWidget);
+    expect(cardRect(), initialCard);
+    await tester.tap(find.byType(CupertinoSwitch));
+    await tester.pumpAndSettle();
+    expect(CompressionPolicy.load(dir.path)?.enabled, isFalse);
+    expect(cardRect(), initialCard);
+    expect(tester.getRect(find.byType(CustomScrollView).first), viewport);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });

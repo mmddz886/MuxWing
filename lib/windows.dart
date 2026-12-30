@@ -728,7 +728,16 @@ supports_websockets = false
 
   Future<dynamic> call(String method, Json a) async {
     final id = a['id'] as String? ?? '';
-    if (['panel', 'hide', 'reveal', 'exit'].contains(method)) {
+    if ([
+      'panel',
+      'hide',
+      'reveal',
+      'exit',
+      'login',
+      'hotkey',
+      'openRelease',
+      'appearance',
+    ].contains(method)) {
       return native(method, a);
     }
     if (method == 'officialIcon' || method == 'symbol') return null;

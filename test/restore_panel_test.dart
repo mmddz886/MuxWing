@@ -9,6 +9,7 @@ import 'package:muxwing/model_cache.dart';
 import 'package:muxwing/profile_backup.dart';
 import 'package:muxwing/windows.dart';
 import 'package:muxwing/compression.dart';
+import 'profile_settings.dart';
 
 class Pick extends FileSelectorPlatform {
   final String f;
@@ -51,8 +52,7 @@ void setup(WidgetTester t) {
 }
 
 Future<void> tool(WidgetTester t, String name) async {
-  await t.tap(find.byTooltip('配置工具'));
-  await t.pumpAndSettle();
+  await openToolsMenu(t);
   await t.tap(find.text(name));
   await t.pumpAndSettle();
 }

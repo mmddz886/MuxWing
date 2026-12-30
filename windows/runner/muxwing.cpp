@@ -1,4 +1,5 @@
 #include "muxwing.h"
+#include "win32_window.h"
 #include "panel_motion.h"
 #include <utility>
 
@@ -25,6 +26,34 @@ std::wstring Wide(const std::string& s) {
   std::wstring out(length, L'\0');
   MultiByteToWideChar(CP_UTF8, 0, s.data(), n, out.data(), length);
   return out;
+}
+
+// Register only for the current user, with a quoted path even for portable builds.
+void LoginItem(const Map& args, flutter::MethodResult<V>* reply) {
+  constexpr wchar_t run[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+  std::vector<wchar_t> path(32768);
+  const DWORD count = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  if (!count || count >= path.size()) return reply->Error("login", "无法获取程序路径。");
+  const std::wstring command = L"\"" + std::wstring(path.data(), count) + L"\"";
+  const auto enabled = args.find(V("enabled"));
+  if (enabled != args.end()) {
+    if (std::get<bool>(enabled->second)) {
+      if (command.size() > 260) return reply->Error("login", "程序路径过长，请移到较短的路径。");
+      if (RegSetKeyValueW(HKEY_CURRENT_USER, run, L"MuxWing", REG_SZ, command.c_str(),
+            static_cast<DWORD>((command.size() + 1) * sizeof(wchar_t))) != ERROR_SUCCESS)
+        return reply->Error("login", "无法设置登录启动。");
+    } else {
+      const auto result = RegDeleteKeyValueW(HKEY_CURRENT_USER, run, L"MuxWing");
+      if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND)
+        return reply->Error("login", "无法关闭登录启动。");
+    }
+  }
+  DWORD bytes = static_cast<DWORD>(path.size() * sizeof(wchar_t));
+  const auto status = RegGetValueW(HKEY_CURRENT_USER, run, L"MuxWing", RRF_RT_REG_SZ,
+                                   nullptr, path.data(), &bytes);
+  if (status != ERROR_SUCCESS && status != ERROR_FILE_NOT_FOUND)
+    return reply->Error("login", "无法读取登录启动项。");
+  reply->Success(V(status == ERROR_SUCCESS && command == path.data() ? "on" : "off"));
 }
 
 struct Target { DWORD pid; HWND window; };
@@ -207,11 +236,33 @@ void RegisterMuxWing(HWND hwnd, Channel* channel, PanelMotion* motion,
       V(Map{{V("title"), V("显示主窗口")}, {V("action"), V("show")}}),
       V(Map{{V("title"), V("退出 MuxWing")}, {V("action"), V("quit")}})};
   TrayIcon(hwnd, NIM_ADD);
-  channel->SetMethodCallHandler([hwnd, motion, tray_items](const flutter::MethodCall<V>& call,
-                                       std::unique_ptr<flutter::MethodResult<V>> reply) {
+  channel->SetMethodCallHandler([hwnd, motion, tray_items, shortcut = 0](const flutter::MethodCall<V>& call,
+                                       std::unique_ptr<flutter::MethodResult<V>> reply) mutable {
     const auto& method = call.method_name();
     const auto& args = std::get<Map>(*call.arguments());
-    if (method == "tray") {
+    if (method == "login") {
+      return LoginItem(args, reply.get());
+    } else if (method == "appearance") {
+      Win32Window::SetAppearance(hwnd, std::get<std::string>(args.at(V("theme"))));
+    } else if (method == "hotkey") {
+      const auto& key = std::get<std::string>(args.at(V("key")));
+      if (!key.empty() && key != "M" && key != "K" && key != "J")
+        return reply->Error("hotkey", "无效的快捷键。");
+      const int next = key.empty() ? 0 : key.front();
+      if (next != shortcut) {
+        if (next && !RegisterHotKey(hwnd, kQuickKey + next,
+            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, static_cast<UINT>(next)))
+          return reply->Error("hotkey", "快捷键已被占用，请换一个。");
+        if (shortcut) UnregisterHotKey(hwnd, kQuickKey + shortcut);
+        shortcut = next;
+      }
+    } else if (method == "openRelease") {
+      const auto url = Wide(std::get<std::string>(args.at(V("url"))));
+      if (url.rfind(L"https://github.com/mmddz886/MuxWing/releases/", 0) != 0 ||
+          reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", url.c_str(), nullptr,
+              nullptr, SW_SHOWNORMAL)) <= 32)
+        return reply->Error("browser", "无法打开浏览器。");
+    } else if (method == "tray") {
       *tray_items = std::get<flutter::EncodableList>(args.at(V("items")));
     } else if (method == "panel") {
       const auto flag = [&args](const char* key) {
@@ -221,7 +272,7 @@ void RegisterMuxWing(HWND hwnd, Channel* channel, PanelMotion* motion,
       motion->Expand(flag("open"), flag("immediate"), flag("trace"), std::move(reply));
       return;
     } else if (method == "reveal") {
-      ShowWindow(hwnd, SW_RESTORE);
+      ShowWindow(hwnd, IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
       SetForegroundWindow(hwnd);
     } else if (method == "hide") {
       ShowWindow(hwnd, SW_HIDE);

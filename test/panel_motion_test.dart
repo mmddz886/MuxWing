@@ -7,6 +7,7 @@ import 'package:muxwing/model.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'profile_settings.dart';
 
 void main() {
   testWidgets('macOS 放大和还原时保留编辑草稿，收起侧栏后列表填满窗口', (tester) async {
@@ -33,10 +34,10 @@ void main() {
       expect(tester.takeException(), isNull);
     }
 
-    final add = find.text('新增配置').first;
+    final gear = find.byTooltip('设置');
     final scaffold = find.byType(Scaffold);
     expect(tester.getSize(scaffold).width, 516);
-    await tester.tap(add);
+    await pressNewProfile(tester);
     await tester.pumpAndSettle();
     final field = find.byType(EditableText).first;
     await tester.enterText(field, '草稿');
@@ -55,9 +56,9 @@ void main() {
     await tester.tap(find.byTooltip('关闭面板'));
     await tester.pumpAndSettle();
     expect(tester.getSize(scaffold), const Size(913, 720));
-    expect(tester.getCenter(add).dx, greaterThan(800));
+    expect(tester.getCenter(gear).dx, greaterThan(800));
     await resize(const Size(1440, 840), fit: true);
-    await tester.tap(add);
+    await pressNewProfile(tester);
     await tester.pumpAndSettle();
     await tester.enterText(field, '未保存');
     await tester.tap(find.text('取消'));
@@ -68,7 +69,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.getSize(scaffold), const Size(960, 600));
     await resize(const Size(1440, 840), fit: true);
-    await tester.tap(add);
+    await pressNewProfile(tester);
     await tester.pumpAndSettle();
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
@@ -120,7 +121,7 @@ void main() {
       }
 
       await checkPanel();
-      await tester.tap(find.text('新增配置').first);
+      await pressNewProfile(tester);
       await tester.pumpAndSettle();
       await checkPanel();
       await tester.tap(find.byTooltip('关闭面板'));
@@ -156,10 +157,10 @@ void main() {
     );
     expect(warm.widget.focusNode.canRequestFocus, isFalse);
     final list = find.text('官方订阅');
-    final add = find.text('新增配置').first;
-    final initial = tester.getRect(add);
+    final gear = find.byTooltip('设置');
+    final initial = tester.getRect(gear);
     final firstRow = tester.getRect(list);
-    await tester.tap(add);
+    await pressNewProfile(tester);
     await tester.pumpAndSettle();
     final field = tester.widget<EditableText>(find.byType(EditableText).first);
     expect(
@@ -168,7 +169,7 @@ void main() {
     );
     expect(field.focusNode.hasFocus, isFalse);
     for (var i = 0; i < 3; i++) {
-      await tester.tap(add);
+      await pressNewProfile(tester);
       await tester.pump(const Duration(milliseconds: 32));
       expect(field.focusNode.hasFocus, isFalse, reason: '首展开期间重复点击不能提前激活输入法');
       expect(tester.testTextInput.hasAnyClients, isFalse);
@@ -178,14 +179,14 @@ void main() {
     await tester.pumpAndSettle();
     expect(field.focusNode.hasFocus, isTrue);
     expect(tester.testTextInput.hasAnyClients, isTrue);
-    final opened = tester.getRect(add);
+    final opened = tester.getRect(gear);
     expect(opened, initial, reason: '侧栏展开不应改变列表宽度');
     expect(tester.getRect(list), firstRow);
     expect(find.text('API 端点'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pump();
     expect(find.text('API 端点'), findsOneWidget, reason: '不能先清空右栏再缩窗');
-    expect(tester.getRect(add), initial);
+    expect(tester.getRect(gear), initial);
     await tester.tap(find.text('导入聊天'));
     await tester.pumpAndSettle();
     closing.complete();
@@ -195,7 +196,7 @@ void main() {
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
     expect(find.text('开始导入'), findsNothing);
-    expect(tester.getRect(add), initial);
+    expect(tester.getRect(gear), initial);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -218,7 +219,7 @@ void main() {
 
     await tester.pumpWidget(MuxWing(host, fixedStage: true));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('新增配置').first);
+    await pressNewProfile(tester);
     await tester.pumpAndSettle();
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -256,15 +257,15 @@ void main() {
     );
     await tester.pumpWidget(MuxWing(backend.call, fixedStage: true));
     await tester.pumpAndSettle();
-    final add = find.text('新增配置').first;
-    final initial = tester.getRect(add);
-    await tester.tap(add);
+    final gear = find.byTooltip('设置');
+    final initial = tester.getRect(gear);
+    await pressNewProfile(tester);
     await tester.pumpAndSettle();
-    expect(tester.getRect(add), initial);
+    expect(tester.getRect(gear), initial);
     expect(find.textContaining('展开 255ms · 最长间隔 8.3ms'), findsOneWidget);
     await tester.tap(find.text('取消'));
     await tester.pumpAndSettle();
-    expect(tester.getRect(add), initial);
+    expect(tester.getRect(gear), initial);
     expect(find.textContaining('收起 205ms'), findsOneWidget);
     expect(directions, [true, false]);
     await tester.pumpWidget(const SizedBox());

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter_test/flutter_test.dart';
 
+import 'profile_settings.dart';
+
 void main() {
   testWidgets('官方订阅、切回运行中的窗口无需获取模型，未选模型只显示选择面板', (tester) async {
     final live = Profile(
@@ -21,6 +23,7 @@ void main() {
       keyID: uuid(),
     );
     final launches = <String>[];
+    var running = true;
     var hides = 0;
     var lookups = 0;
     Future<dynamic> backend(String method, Json args) async {
@@ -31,7 +34,8 @@ void main() {
           };
         case 'poll':
           return {
-            live.id: {'pid': 123, 'active': live.id, 'bytes': 100},
+            if (running)
+              live.id: {'pid': 123, 'active': live.id, 'bytes': 1048576},
             idle.id: {'last': idle.url},
           };
         case 'launch':
@@ -57,8 +61,9 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('打开').first);
     await tester.pumpAndSettle();
-    for (final name in [live.name, idle.name]) {
-      await tester.tap(find.byTooltip('打开$name'));
+    expect(find.byTooltip('打开${live.name}'), findsNothing);
+    for (final action in [find.text('运行中'), find.byTooltip('打开${idle.name}')]) {
+      await tester.tap(action);
       await tester.pumpAndSettle();
       expect(find.text('编辑配置'), findsNothing);
     }
@@ -66,6 +71,13 @@ void main() {
     expect(hides, 0, reason: '打开官方订阅或切回 API 窗口时应保留 MuxWing');
     expect(lookups, 0);
     expect(find.text('选择模型'), findsOneWidget);
+    expect(find.text('1 MiB'), findsOneWidget);
+    running = false;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('打开${live.name}'), findsOneWidget);
+    expect(find.text('运行中'), findsNothing);
+    expect(find.text('1 MiB'), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
   });
@@ -169,7 +181,7 @@ void main() {
       expect(find.text('MuxWing'), findsOneWidget);
       expect(find.text('官方订阅'), findsOneWidget);
       expect(find.byTooltip('删除配置「开发」'), findsNothing);
-      await tap(find.byTooltip('编辑开发'));
+      await editProfile(tester, '开发');
       final close = find.byTooltip('关闭面板');
       expect(close.hitTestable(), findsOneWidget);
       final deleteRect = tester.getRect(find.byTooltip('删除配置「开发」'));
@@ -201,7 +213,7 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tap(close);
       expect(find.text('编辑配置'), findsNothing);
-      await tap(find.byTooltip('编辑开发'));
+      await editProfile(tester, '开发');
       await tester.enterText(find.byType(TextField).first, '修改草稿');
       await tap(close);
       expect(find.text('放弃还没保存的修改？'), findsOneWidget);
@@ -212,7 +224,7 @@ void main() {
       expect(find.text('编辑配置'), findsNothing);
       expect(calls, isNot(contains('quit')));
       expect(calls, isNot(contains('save')));
-      await tap(find.text('新增配置'));
+      await addProfile(tester);
       expect(find.byTooltip('删除配置「开发」'), findsNothing);
       expect(tester.getSize(close), deleteRect.size);
       final fields = find.byType(TextField);
@@ -381,9 +393,9 @@ void main() {
           {'id': id, if (clear) 'chatToken': 'batch-2'},
       ]);
       expect(find.byType(Checkbox), findsNothing);
-      expect(find.byTooltip('编辑开发'), findsNothing);
-      expect(find.byTooltip('编辑测试'), findsNothing);
-      expect(find.byTooltip('编辑运行站点'), findsOneWidget);
+      expect(find.byTooltip('打开开发'), findsNothing);
+      expect(find.byTooltip('打开测试'), findsNothing);
+      expect(find.byTooltip('切回运行站点'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     });
   }
@@ -443,7 +455,7 @@ void main() {
         expect(find.text('删除配置'), findsOneWidget);
       }
 
-      await tap(find.byTooltip('编辑开发'));
+      await editProfile(tester, '开发');
       await openDialog();
       expect(checks, 0);
       await tap(option);
@@ -526,12 +538,11 @@ void main() {
       }, fixedStage: true),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('新增配置').first);
-    await tester.pumpAndSettle();
+    await addProfile(tester);
     await tester.enterText(find.byType(TextField).first, '测试草稿');
     for (final target in [
       find.byTooltip('打开未配置'),
-      find.byTooltip('打开个人'),
+      find.byTooltip('切回个人'),
       find.text('官方订阅'),
       find.text('聚合订阅'),
     ]) {

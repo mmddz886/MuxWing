@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'profile_settings.dart';
+
 void main() {
   for (final brightness in Brightness.values) {
     testWidgets('批量删除列表的复选框、行和全选保持同步 $brightness', (tester) async {
@@ -157,10 +159,9 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    for (final action in [find.byTooltip('编辑开发'), find.byTooltip('删除配置「开发」')]) {
-      await tester.tap(action);
-      await tester.pumpAndSettle();
-    }
+    await editProfile(tester, '开发');
+    await tester.tap(find.byTooltip('删除配置「开发」'));
+    await tester.pumpAndSettle();
     final row = tester.getRect(
       find
           .ancestor(of: find.text('同时删除聊天记录'), matching: find.byType(InkWell))
@@ -197,7 +198,7 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('配置行切换和收起编辑，只有行尾按钮打开客户端', (tester) async {
+  testWidgets('配置行切换和收起编辑，点击运行状态切回客户端', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(913, 584);
     addTearDown(tester.view.resetDevicePixelRatio);
@@ -249,15 +250,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('编辑配置'), findsNothing);
     expect(calls, isNot(contains('resolve')));
-    await tester.tap(find.byTooltip('编辑工作'));
-    await tester.pumpAndSettle();
+    await editProfile(tester, '工作');
     expect(find.byTooltip('删除配置「工作」'), findsOneWidget);
+    await tester.tap(find.byTooltip('返回设置'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('编辑个人'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('删除配置「个人」'), findsOneWidget);
     expect(find.byTooltip('删除配置「工作」'), findsNothing);
     await tester.enterText(find.byType(TextField).first, '未保存');
-    await tester.tap(find.byTooltip('打开个人'));
+    await tester.tap(find.byTooltip('切回个人'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.text('编辑配置'), findsOneWidget);
@@ -272,7 +274,7 @@ void main() {
     expect(find.text('编辑配置'), findsNothing);
     expect(calls.where((m) => m == 'launch'), hasLength(1));
     expect(calls, isNot(contains('catalogCli')));
-    await tester.tap(find.byTooltip('打开个人'));
+    await tester.tap(find.byTooltip('切回个人'));
     await tester.pumpAndSettle();
     expect(calls.where((m) => m == 'launch'), hasLength(2));
     expect(find.text('选择模型'), findsOneWidget);
@@ -297,7 +299,7 @@ void main() {
       RepaintBoundary(key: key, child: MuxWing(host, fixedStage: true)),
     );
     await tester.pumpAndSettle();
-    final title = find.text('添加 API 配置');
+    final title = find.text('前往设置添加 API 配置');
     final bounds = tester.getRect(
       find.ancestor(of: title, matching: find.byType(Ink)).first,
     );
@@ -334,9 +336,9 @@ void main() {
     for (final point in [upper, lower]) {
       await tester.tapAt(point);
       await tester.pumpAndSettle();
-      expect(find.text('API 端点'), findsOneWidget);
+      expect(find.text('新增配置'), findsOneWidget);
       await checkFill();
-      await tester.tap(find.text('取消'));
+      await tester.tap(find.byTooltip('关闭面板'));
       await tester.pumpAndSettle();
     }
     await tester.pumpWidget(const SizedBox());

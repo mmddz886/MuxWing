@@ -5,10 +5,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:muxwing/compression.dart';
+import 'package:muxwing/desktop_features.dart';
 import 'package:muxwing/main.dart';
 import 'package:muxwing/model.dart';
 import 'package:muxwing/model_cache.dart';
 import 'package:muxwing/profile_backup.dart';
+import 'profile_settings.dart';
 
 Profile sample(String name, {bool key = true, CompactOptions? compact}) =>
     Profile(
@@ -91,6 +93,35 @@ class TrayHost {
 }
 
 void main() {
+  testWidgets('默认关闭隐藏，托盘唤起快捷切换，取消后可进入设置', (t) async {
+    final h = TrayHost([]);
+    await h.start(t);
+    await h.send(t, '', method: 'close');
+    expect(h.calls, contains('hide'));
+    final pending = h.send(t, h.item('快捷切换')['action']);
+    await t.pumpAndSettle();
+    expect(h.calls, contains('reveal'));
+    expect(find.byTooltip('关闭快捷切换'), findsOneWidget);
+    await t.tap(find.byTooltip('关闭快捷切换'));
+    await t.pumpAndSettle();
+    await pending;
+    await h.send(t, h.item('设置')['action']);
+    await t.pumpAndSettle();
+    expect(find.text('关闭窗口后继续运行'), findsOneWidget);
+    expect(h.launches, isEmpty);
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('关闭后台选项后按关闭按钮走系统退出流程', (t) async {
+    final h = TrayHost([]);
+    DesktopStore(h.root).save(const DesktopSettings(background: false));
+    await h.start(t);
+    await h.send(t, '', method: 'close');
+    expect(h.calls, contains(Platform.isMacOS ? 'requestQuit' : 'exit'));
+    expect(h.calls, isNot(contains('hide')));
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('托盘使用显示顺序和分组，只传名称和操作，轮询增量更新状态', (t) async {
     final a = sample('A&B'), b = sample('乙'), c = sample('丙'), d = sample('其他');
     final h = TrayHost([a, b, c, d]);
@@ -196,9 +227,8 @@ void main() {
   testWidgets('快捷菜单打开用量统计前收起工具菜单', (t) async {
     final h = TrayHost([]);
     await h.start(t, withRoot: false);
-    await t.tap(find.byTooltip('配置工具'));
-    await t.pumpAndSettle();
-    expect(find.byType(MenuItemButton), findsNWidgets(4));
+    await openToolsMenu(t);
+    expect(find.byType(MenuItemButton), findsNWidgets(5));
     await h.send(t, h.item('用量统计')['action']);
     expect(h.calls, contains('reveal'));
     await t.pumpAndSettle();
@@ -253,8 +283,7 @@ void main() {
     await h.start(t);
     Future<dynamic> status() => h.send(t, '', method: 'quitStatus');
     expect(await status(), {'busy': '', 'dirty': false, 'dialog': false});
-    await t.tap(find.text('新增配置'));
-    await t.pumpAndSettle();
+    await addProfile(t);
     await t.enterText(find.byType(TextField).first, '未保存的内容');
     expect(await status(), {'busy': '', 'dirty': true, 'dialog': false});
     expect(find.byType(AlertDialog), findsNothing);

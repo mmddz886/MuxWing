@@ -16,6 +16,7 @@ import 'shared.dart';
 import 'connection.dart';
 import 'compression.dart';
 import 'model.dart';
+import 'desktop_features.dart';
 import 'model_cache.dart';
 import 'windows.dart';
 import 'profile_backup.dart';
@@ -29,6 +30,8 @@ part 'shared_panel.dart';
 part 'history_panel.dart';
 part 'tools_panel.dart';
 part 'tray.dart';
+part 'desktop_panel.dart';
+part 'quick_switch.dart';
 part 'backup_panel.dart';
 part 'metrics_panel.dart';
 
@@ -83,6 +86,7 @@ void main(List<String> args) {
       Platform.isWindows
           ? WindowsHost(args).call
           : (method, args) => channel.invokeMethod(method, args),
+      nativeDesktop: true,
       fixedStage: Platform.isMacOS || Platform.isWindows,
     ),
   );
@@ -90,14 +94,20 @@ void main(List<String> args) {
 
 class MuxWing extends StatefulWidget {
   final Backend backend;
-  final bool fixedStage;
-  const MuxWing(this.backend, {super.key, this.fixedStage = false});
+  final bool fixedStage, nativeDesktop;
+  const MuxWing(
+    this.backend, {
+    super.key,
+    this.fixedStage = false,
+    this.nativeDesktop = false,
+  });
   @override
   State<MuxWing> createState() => _MuxWingState();
 }
 
 class _MuxWingState extends State<MuxWing> {
   final wide = ValueNotifier(false);
+  ThemeMode mode = ThemeMode.system;
 
   @override
   void dispose() {
@@ -219,22 +229,46 @@ class _MuxWingState extends State<MuxWing> {
     locale: const Locale('zh', 'CN'),
     supportedLocales: const [Locale('zh', 'CN')],
     localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    themeMode: mode,
     theme: theme(Brightness.light),
     darkTheme: theme(Brightness.dark),
     builder: widget.fixedStage ? viewport : null,
     home: Home(
       widget.backend,
+      nativeDesktop: widget.nativeDesktop,
+      onTheme: (next) {
+        if (mode != next) setState(() => mode = next);
+      },
       setWide: widget.fixedStage ? (value) => wide.value = value : null,
     ),
   );
 }
 
-enum Panel { edit, models, copy, batchDelete, groups, backup, speed, usage }
+enum Panel {
+  edit,
+  models,
+  copy,
+  batchDelete,
+  groups,
+  backup,
+  speed,
+  usage,
+  settings,
+  health,
+}
 
 class Home extends StatefulWidget {
   final Backend backend;
   final ValueChanged<bool>? setWide;
-  const Home(this.backend, {super.key, this.setWide});
+  final bool nativeDesktop;
+  final ValueChanged<ThemeMode>? onTheme;
+  const Home(
+    this.backend, {
+    super.key,
+    this.setWide,
+    this.onTheme,
+    this.nativeDesktop = false,
+  });
   @override
   State<Home> createState() => _HomeState();
 }
@@ -252,6 +286,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   bool fitsWindow = false;
   String? compressionRoot, selectedProgress;
   final organizer = Organizer();
+  DesktopStore? desktopStore;
+  DesktopSettings prefs = const DesktopSettings();
+  final health = HealthMonitor();
+  Timer? healthTimer;
+  HttpClient? updateClient;
+  ReleaseInfo? release;
+  String registeredShortcut = '',
+      settingsError = '',
+      updateStatus = '',
+      shortcutError = '',
+      loginState = '';
+  bool changingShortcut = false, changingLogin = false;
   String groupFilter = '';
   EdgeDraggingAutoScroller? groupScroller;
   DragTargetDetails<Object>? groupPointer;
@@ -281,6 +327,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Panel? panel;
   int transition = 0;
   bool opening = false, closing = false;
+  bool openedFromSettings = false;
   Widget? preparedEditor;
   bool traceMotion = false;
   String? traySnapshot;
@@ -390,7 +437,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         await runTray(call.arguments as String);
         return true;
       }
-      if (call.method == 'close' && await leave()) {
+      final quitOnClose = call.method == 'close' && !prefs.background;
+      if (quitOnClose && Platform.isMacOS) {
+        await this.call('requestQuit');
+        return true;
+      }
+      if (call.method == 'close' && !quitOnClose && await leave()) {
         await close(immediate: true);
         await this.call('hide');
       }
@@ -403,12 +455,12 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (closing || panel != Panel.edit) await edit();
         if (panel == Panel.edit) await choose(call.arguments);
       }
-      if (call.method == 'exit' && await leave()) {
+      if ((call.method == 'exit' || quitOnClose) && await leave()) {
         if ((hub != null ||
                 profiles.any(
                   (p) => info(p.id)['pid'] != null && active(p).bridge,
                 )) &&
-            !await confirm('退出兼容服务？', '转接中的窗口将停止响应。仅关闭窗口可保留连接。', '退出')) {
+            !await confirm('退出兼容服务？', '转接中的窗口将停止响应。可在设置中开启关闭窗口后继续运行。', '退出')) {
           return false;
         }
         await this.call('exit');
@@ -422,6 +474,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    healthTimer?.cancel();
+    health.dispose();
+    updateClient?.close(force: true);
     hub?.stop();
     speedProbe?.stop();
     timer?.cancel();
@@ -450,6 +505,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     } else if (loaded && busy.isEmpty) {
       refresh();
       if (desktopAvailable != true) checkDesktop();
+      if (panel == Panel.settings) readLogin();
     }
   }
 
@@ -546,7 +602,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       extras = Map<String, String>.from(data['sources'] ?? {});
       error = compressionError ?? groupError ?? data['warning'] ?? '';
       loaded = true;
-      if (first) checkDesktop();
+      if (first && mounted) {
+        setupDesktop();
+        checkDesktop();
+      }
+      syncHealth();
       await refresh();
       if (first && mounted) {
         originalIcon = await call('officialIcon');
@@ -725,6 +785,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     opening = true;
     widget.setWide?.call(true);
     update(() {
+      openedFromSettings =
+          panel == Panel.settings && !closing && next != Panel.settings;
       closing = false;
       panel = next;
     });
@@ -1091,15 +1153,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   String memory(int bytes) => bytes >= 1073741824
       ? '${(bytes / 1073741824).toStringAsFixed(2)} GiB'
       : '${(bytes / 1048576).round()} MiB';
-  Widget rowAction(Profile profile, String text, VoidCallback action) =>
-      Tooltip(
-        message: '$text${profile.name}',
-        child: SizedBox(
-          width: _actionWidth,
-          child: button(text, action, link: true),
-        ),
-      );
-
   Widget row({
     Profile? p,
     bool add = false,
@@ -1119,7 +1172,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final warning = shared && running && hub?.warnings.isNotEmpty == true;
     final activeP = p == null ? null : active(p);
     final text = add
-        ? '添加 API 配置'
+        ? '前往设置添加 API 配置'
         : shared
         ? '聚合订阅'
         : p?.name ?? '官方订阅';
@@ -1128,10 +1181,46 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final name = switched ? '$text → ${activeP.name}' : text;
     final bytes = s['bytes'] as int? ?? 0;
     final usage = bytes > 0 ? memory(bytes) : '—';
+    Widget runningStatus() => Row(
+      mainAxisSize: MainAxisSize.min,
+      spacing: compact ? 6 : 10,
+      children: [
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 5,
+          children: [
+            Icon(
+              Icons.circle,
+              size: 6,
+              color: stale || warning ? Colors.orange : green,
+            ),
+            Text(stale ? '待重启' : '运行中', style: small.copyWith(color: fg)),
+          ],
+        ),
+        SizedBox(
+          width: p == null
+              ? 78
+              : compact
+              ? 56
+              : 68,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerRight,
+            child: Text(
+              usage,
+              maxLines: 1,
+              style: small.copyWith(color: muted),
+            ),
+          ),
+        ),
+      ],
+    );
+
     final selected =
         !closing &&
         (add
-            ? panel == Panel.edit && original == null
+            ? panel == Panel.settings ||
+                  (panel == Panel.edit && original == null)
             : (panel == Panel.edit || panel == Panel.models) &&
                   p?.id == base.id);
     final highlight = accent.withValues(alpha: dark ? .15 : .075);
@@ -1146,7 +1235,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ? null
             : () {
                 if (add) {
-                  edit();
+                  openTool(Panel.settings);
                 } else if (p == null) {
                   openSubscription(shared);
                 } else if (selected && panel == Panel.models) {
@@ -1178,7 +1267,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                   child: Padding(
                     padding: EdgeInsets.only(
                       left: 12,
-                      right: p == null ? 16 : 4,
+                      right: p == null ? 16 : 12,
                     ),
                     child: Row(
                       spacing: 10,
@@ -1199,54 +1288,29 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                     size: 18,
                                   ),
                                 )
-                              : FittedBox(child: avatar(p)),
+                              : healthAvatar(p),
                         ),
                         Expanded(
-                          child: Text(
-                            name,
-                            style: label,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                          child: Row(
+                            spacing: 8,
+                            children: [
+                              Flexible(
+                                child: Text(
+                                  name,
+                                  style: label,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (p != null)
+                                modelCountText(count, active: selected),
+                            ],
                           ),
                         ),
                         if (add)
                           Icon(Icons.chevron_right, size: 18, color: muted)
-                        else if (running) ...[
-                          Tooltip(
-                            message: compact ? usage : '',
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              spacing: 5,
-                              children: [
-                                Icon(
-                                  Icons.circle,
-                                  size: 6,
-                                  color: stale || warning
-                                      ? Colors.orange
-                                      : green,
-                                ),
-                                Text(
-                                  stale ? '待重启' : '运行中',
-                                  style: small.copyWith(color: fg),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (!compact)
-                            SizedBox(
-                              width: p == null ? 78 : 68,
-                              child: FittedBox(
-                                fit: BoxFit.scaleDown,
-                                alignment: Alignment.centerRight,
-                                child: Text(
-                                  usage,
-                                  maxLines: 1,
-                                  style: small.copyWith(color: muted),
-                                ),
-                              ),
-                            ),
-                        ],
-                        if (p != null) modelCountText(count, active: selected),
+                        else if (running && p == null)
+                          runningStatus(),
                       ],
                     ),
                   ),
@@ -1272,12 +1336,26 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                 ),
               )
             else if (p != null) ...[
-              rowAction(p, '打开', () => open(p)),
-              rowAction(
-                p,
-                '编辑',
-                () => selected && panel == Panel.edit ? cancel() : edit(p),
-              ),
+              if (running)
+                Tooltip(
+                  message: stale ? '重新启动${p.name}' : '切回${p.name}',
+                  child: InkWell(
+                    onTap: () => open(p),
+                    borderRadius: BorderRadius.circular(8),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      child: SizedBox(height: 32, child: runningStatus()),
+                    ),
+                  ),
+                )
+              else
+                Tooltip(
+                  message: '打开${p.name}',
+                  child: SizedBox(
+                    width: _actionWidth,
+                    child: button('打开', () => open(p), link: true),
+                  ),
+                ),
               const SizedBox(width: 8),
             ],
           ],
@@ -1464,13 +1542,21 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (loaded) toolsMenu(),
-          button(
-            '新增配置',
-            loaded ? () => edit() : null,
-            primary: true,
-            icon: Icons.add,
-          ),
+          if (loaded)
+            Row(
+              children: [
+                desktopAction('快捷切换', Icons.search_rounded, quickSwitch),
+                desktopAction(
+                  '设置',
+                  Icons.settings_outlined,
+                  () => openTool(Panel.settings),
+                  badge:
+                      hasUpdate ||
+                      shortcutError.isNotEmpty ||
+                      settingsError.isNotEmpty,
+                ),
+              ],
+            ),
         ]),
         Expanded(
           child: CustomScrollView(
@@ -1585,6 +1671,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return CallbackShortcuts(
       bindings: {
         SingleActivator(
+          LogicalKeyboardKey.keyK,
+          meta: Platform.isMacOS,
+          control: !Platform.isMacOS,
+        ): quickSwitch,
+        SingleActivator(
           LogicalKeyboardKey.keyN,
           meta: Platform.isMacOS,
           control: !Platform.isMacOS,
@@ -1687,6 +1778,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                                       modelsPanel(),
                                                     Panel.groups =>
                                                       groupsPanel(),
+                                                    Panel.settings =>
+                                                      settingsPanel(),
+                                                    Panel.health =>
+                                                      healthPanel(),
                                                     Panel.speed => speedPanel(),
                                                     Panel.usage => usagePanel(),
                                                     Panel.backup =>

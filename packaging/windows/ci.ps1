@@ -26,7 +26,7 @@ Expand-Archive -LiteralPath 'dist\MuxWing-Windows-x64.zip' -DestinationPath $por
 $sentinels = foreach ($dir in 'MuxWing','ChatGPT Switcher') {
     $data = Join-Path $env:LOCALAPPDATA $dir
     New-Item -ItemType Directory -Path $data | Out-Null
-    foreach ($name in 'profiles.json','keys.dat','history.sqlite') {
+    foreach ($name in 'profiles.json','keys.dat','history.sqlite','desktop-settings.json') {
         $path = Join-Path $data $name
         Set-Content -LiteralPath $path -Value 'preserve' -NoNewline
         $path
@@ -58,7 +58,11 @@ foreach ($pass in 1,2) {
     if (!(Test-Path -LiteralPath $startMenu)) { throw 'Missing Start menu shortcut.' }
     if ((Test-Path -LiteralPath $desktop) -ne ($pass -eq 2)) { throw 'Desktop shortcut preference ignored.' }
 }
+$runKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+if (!(Test-Path $runKey)) { New-Item -Path $runKey | Out-Null }
+New-ItemProperty -Path $runKey -Name MuxWing -Value ('"' + $installed + '\MuxWing.exe"') -PropertyType String | Out-Null
 Invoke-Installer "$installed\unins000.exe" ''
+if ((Get-Item -Path $runKey).GetValue('MuxWing')) { throw 'Uninstall left a login item.' }
 Assert-DataPreserved
 foreach ($path in "$installed\MuxWing.exe",$startMenu,$desktop) {
     if (Test-Path -LiteralPath $path) { throw "Uninstall left $path" }

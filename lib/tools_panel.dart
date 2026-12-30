@@ -5,6 +5,7 @@ typedef _GroupDrop = ({_GroupItem item, bool after, bool reorder});
 
 const _tools = {
   Panel.groups: ('配置分组', Icons.folder_open_rounded, blue),
+  Panel.health: ('API 健康监测', Icons.monitor_heart_outlined, Color(0xffd9546d)),
   Panel.speed: ('API 测速', Icons.speed_rounded, Color(0xff008b78)),
   Panel.usage: ('用量统计', Icons.bar_chart_rounded, Color(0xff7951cd)),
   Panel.backup: (
@@ -122,6 +123,7 @@ extension _ToolsPanel on _HomeState {
     if (next == Panel.usage) report = null;
     if (!await show(next)) return;
     if (next == Panel.usage) await scanUsage();
+    if (next == Panel.settings) await readLogin();
   }
 
   void toolMessage(String text, {bool failed = false}) => update(() {
@@ -144,7 +146,10 @@ extension _ToolsPanel on _HomeState {
   }) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
-      header(_tools[current]!.$1, trailing: trailing),
+      header(
+        current == Panel.settings ? '设置' : _tools[current]!.$1,
+        trailing: trailing,
+      ),
       if (toolNote.isNotEmpty)
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 12, 24, 0),

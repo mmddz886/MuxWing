@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version from pubspec.yaml (for example 2.1.0)'
+        description: 'Version from pubspec.yaml (for example 2.2.0)'
         required: true
         type: string
   push:
@@ -114,8 +114,10 @@ jobs:
 
           ## 主要功能
 
+          - 从主页、菜单栏或托盘打开快捷切换，按名称、分组、域名搜索。设置中可调整外观、登录启动、关闭行为、全局快捷键和更新检查。
+          - 在「设置 → 工具 → API 健康监测」按需开启站点检查，查看模型列表请求耗时和最近异常。
           - 聚合订阅支持在同一个窗口选择官方和第三方模型。第三方 API 可在原聊天中切换，官方与第三方之间可带摘要新建聊天。
-          - 在「工具」中自定义分组、拖动排序、测试 API 速度、查看用量和备份配置。备份包含已保存的 API Key，建议设置密码加密。
+          - 在「设置 → 工具」中自定义分组、拖动排序、测试 API 速度、查看用量和备份配置。备份包含已保存的 API Key，建议设置密码加密。
           - 主页统一管理 API 会话的自动压缩与续跑。通过 macOS 菜单栏或 Windows 系统托盘可快速打开配置、切换窗口。
 
           ## 下载与安装
@@ -126,5 +128,5 @@ jobs:
           - **Windows x64 免安装版** 完整解压 MuxWing-Windows-x64.zip 后运行 MuxWing.exe，保留同目录的 DLL 和 data 文件夹。
           - **校验文件** SHA256SUMS.txt 包含以上四个文件的 SHA-256 摘要。
 
-          关闭主窗口后，MuxWing 会继续在后台运行。使用聚合订阅或协议转接时请保持 MuxWing 运行。使用第三方 API 前请确认服务商可信，并阅读 README 中的本地数据说明。
+          默认关闭主窗口后，MuxWing 会继续在后台运行。使用聚合订阅或协议转接时请保持 MuxWing 运行。使用第三方 API 前请确认服务商可信，并阅读 README 中的本地数据说明。
           NOTES

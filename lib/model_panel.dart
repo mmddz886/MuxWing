@@ -99,28 +99,23 @@ extension _ModelPanel on _HomeState {
       (true, _, true) => '读取失败',
       _ => '未读取',
     };
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      // Reserve the same column for a short count, a large count or a
-      // loading state so status and memory never shift between rows.
-      child: SizedBox(
-        width: 48,
-        child: FittedBox(
-          alignment: Alignment.centerRight,
-          fit: BoxFit.scaleDown,
-          child: Text(
-            count != null ? '${count.selected} / ${count.total}' : status,
-            semanticsLabel: count != null
-                ? '已选 ${count.selected} 个模型，共 ${count.total} 个'
-                : '模型列表$status',
-            style: small.copyWith(
-              color: muted,
-              fontSize: 11,
-              height: 16 / 11,
-              wordSpacing: -1,
-            ),
-            maxLines: 1,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 64),
+      child: FittedBox(
+        alignment: Alignment.centerLeft,
+        fit: BoxFit.scaleDown,
+        child: Text(
+          count != null ? '${count.selected} / ${count.total}' : status,
+          semanticsLabel: count != null
+              ? '已选 ${count.selected} 个模型，共 ${count.total} 个'
+              : '模型列表$status',
+          style: small.copyWith(
+            color: muted,
+            fontSize: 11,
+            height: 16 / 11,
+            wordSpacing: -1,
           ),
+          maxLines: 1,
         ),
       ),
     );

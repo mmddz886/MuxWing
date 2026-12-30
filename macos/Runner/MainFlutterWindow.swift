@@ -1,4 +1,6 @@
 import Cocoa
+import Carbon.HIToolbox
+import ServiceManagement
 import FlutterMacOS
 
 enum PaneSize {
@@ -10,6 +12,53 @@ enum PaneSize {
 
 class MainFlutterWindow: NSWindow, NSMenuDelegate {
   private var channel: FlutterMethodChannel!
+  private var shortcut: EventHotKeyRef?
+  private var shortcutHandler: EventHandlerRef?
+  private var shortcutName = ""
+
+  private func setShortcut(_ key: String) throws {
+    if key == shortcutName { return }
+    var next: EventHotKeyRef?
+    if !key.isEmpty {
+      let codes = ["M": kVK_ANSI_M, "J": kVK_ANSI_J, "K": kVK_ANSI_K]
+      let failure = NSError(domain: "MuxWing", code: 1, userInfo: [
+        NSLocalizedDescriptionKey: "无法注册快捷键，可能已被占用，请换一个。"
+      ])
+      guard let code = codes[key] else { throw failure }
+      if shortcutHandler == nil {
+        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
+                                 eventKind: UInt32(kEventHotKeyPressed))
+        let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, data in
+          var id = EventHotKeyID()
+          guard let data, let event,
+            GetEventParameter(event, EventParamName(kEventParamDirectObject),
+              EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size,
+              nil, &id) == noErr, id.signature == 0x4d785767
+          else { return OSStatus(eventNotHandledErr) }
+          let window = Unmanaged<MainFlutterWindow>.fromOpaque(data).takeUnretainedValue()
+          DispatchQueue.main.async {
+            window.channel.invokeMethod("trayAction", arguments: "quick")
+          }
+          return noErr
+        }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &shortcutHandler)
+        guard status == noErr else { throw failure }
+      }
+      let id = EventHotKeyID(signature: 0x4d785767, id: UInt32(code))
+      guard RegisterEventHotKey(UInt32(code), UInt32(controlKey | optionKey), id,
+        GetApplicationEventTarget(), 0, &next) == noErr else { throw failure }
+    }
+    if let shortcut { UnregisterEventHotKey(shortcut) }
+    shortcut = next
+    shortcutName = key
+  }
+
+  @objc private func removeShortcuts() {
+    if let shortcut { UnregisterEventHotKey(shortcut) }
+    if let shortcutHandler { RemoveEventHandler(shortcutHandler) }
+    shortcut = nil
+    shortcutHandler = nil
+  }
+
   private var tray: NSStatusItem!
   private var trayItems: [[String: Any]] = [
     ["title": "显示主窗口", "action": "show"],
@@ -71,6 +120,8 @@ class MainFlutterWindow: NSWindow, NSMenuDelegate {
       self?.channel.invokeMethod("fitWindow", arguments: fit)
     }
     let notifications = NotificationCenter.default
+    notifications.addObserver(self, selector: #selector(removeShortcuts),
+      name: NSApplication.willTerminateNotification, object: nil)
     for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
                  NSWindow.didExitFullScreenNotification] {
       notifications.addObserver(self, selector: #selector(syncWindowSize(_:)), name: name, object: self)
@@ -78,14 +129,57 @@ class MainFlutterWindow: NSWindow, NSMenuDelegate {
     channel.setMethodCallHandler { [weak self] call, result in
       Task { @MainActor in
         do {
+          let args = call.arguments as? [String: Any] ?? [:]
+          switch call.method {
+          case "requestQuit":
+            result(nil)
+            NSApp.terminate(nil)
+            return
+          case "appearance":
+            switch args["theme"] as? String {
+            case "light": NSApp.appearance = NSAppearance(named: .aqua)
+            case "dark": NSApp.appearance = NSAppearance(named: .darkAqua)
+            default: NSApp.appearance = nil
+            }
+            result(nil)
+            return
+          case "hotkey":
+            try self?.setShortcut(args["key"] as? String ?? "")
+            result(nil)
+            return
+          case "login":
+            let login = SMAppService.mainApp
+            if let enabled = args["enabled"] as? Bool {
+              if enabled {
+                if login.status == .requiresApproval {
+                  SMAppService.openSystemSettingsLoginItems()
+                } else if login.status != .enabled { try login.register() }
+              } else if login.status == .enabled || login.status == .requiresApproval {
+                try await login.unregister()
+              }
+            }
+            result(login.status == .enabled ? "on" : login.status == .requiresApproval ? "approval" : "off")
+            return
+          case "openRelease":
+            guard let link = args["url"] as? String,
+              link.hasPrefix("https://github.com/mmddz886/MuxWing/releases/"),
+              let url = URL(string: link), NSWorkspace.shared.open(url)
+            else {
+              result(FlutterError(code: "browser", message: "无法打开浏览器。", details: nil))
+              return
+            }
+            result(nil)
+            return
+          default: break
+          }
           if call.method == "tray",
-            let args = call.arguments as? [String: Any], let items = args["items"] as? [[String: Any]]
+            let items = args["items"] as? [[String: Any]]
           {
             self?.trayItems = items
             result(nil)
             return
           }
-          result(try await self?.host.call(call.method, call.arguments as? [String: Any] ?? [:]))
+          result(try await self?.host.call(call.method, args))
         } catch {
           result(FlutterError(code: "muxwing", message: error.localizedDescription, details: nil))
         }
@@ -200,7 +294,7 @@ class MainFlutterWindow: NSWindow, NSMenuDelegate {
     if dirty { warnings.append("未保存的配置修改将丢失。") }
     if dialog { warnings.append("当前对话框会关闭，未提交的内容将丢失。") }
     if host.pool.servingCount > 0 {
-      warnings.append("转接中的窗口将停止响应。仅关闭主窗口可保留连接。")
+      warnings.append("转接中的窗口将停止响应。可在设置中开启关闭窗口后继续运行。")
     }
     if warnings.isEmpty { return true }
     reveal()

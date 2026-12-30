@@ -5,6 +5,7 @@
 
 using Channel = flutter::MethodChannel<flutter::EncodableValue>;
 constexpr UINT kTray = WM_APP + 42;
+constexpr int kQuickKey = 0x4d00;
 constexpr UINT kExit = WM_APP + 43;
 class PanelMotion;
 void RegisterMuxWing(HWND hwnd, Channel* channel, PanelMotion* motion,
