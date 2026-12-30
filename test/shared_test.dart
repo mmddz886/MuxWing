@@ -378,7 +378,7 @@ void main() {
     id: uuid(),
     revision: uuid(),
     keyID: uuid(),
-    name: '星驰',
+    name: '日常',
     url: url,
     compact: const CompactOptions(threshold: 42, resume: true),
   );
@@ -529,7 +529,7 @@ void main() {
     expect(manifest['official'], isTrue);
     expect(requests, isEmpty);
     expect(hub.routes.keys, items.skip(1).map(providerId));
-    expect(hub.routes.values.map((r) => r['name']), ['星驰 (2)', '星驰 (3)']);
+    expect(hub.routes.values.map((r) => r['name']), ['日常 (2)', '日常 (3)']);
     expect(hub.routes.values.map((r) => r['preferred']), [
       'model-a',
       'model-b',
@@ -626,7 +626,7 @@ void main() {
         'isDefault': true,
       },
     ]);
-    expect(menu.map((e) => e['displayName']), ['Astra · 官方', 'Astra · 星驰']);
+    expect(menu.map((e) => e['displayName']), ['Astra · 官方', 'Astra · 日常']);
     expect(menu.where((e) => e['isDefault'] == true), hasLength(1));
     expect(router.resolve(menu.last['model'], 'openai'), (
       provider: id,

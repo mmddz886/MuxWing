@@ -123,7 +123,7 @@ void main() {
   });
   test('旧配置缺省关闭，序列化与阈值边界', () {
     final p = Profile(
-      name: '星驰',
+      name: '日常',
       id: uuid(),
       revision: uuid(),
       url: 'https://example.invalid',

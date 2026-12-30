@@ -6,7 +6,6 @@ import 'package:flutter/material.dart';
 
 const channel = MethodChannel('switcher');
 const standardModel = 'gpt-6.3-astra';
-const xingchi = '020DA528-B522-467B-9087-271B408A0068';
 const official = 'official';
 const sharedWindow = 'muxwing';
 typedef Json = Map<String, dynamic>;
@@ -158,8 +157,7 @@ class Profile {
   // A legacy model is only a preference when the provider still offers it.
   String get effective => model.isEmpty ? standardModel : model;
   bool get bridge => !responses;
-  bool get hasKey =>
-      keyID != null || id == xingchi && url == 'https://api.xingchiapi.com/v1';
+  bool get hasKey => keyID != null;
   Json toJson() => {
     'id': id,
     'revision': revision,

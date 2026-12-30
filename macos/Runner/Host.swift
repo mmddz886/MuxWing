@@ -31,13 +31,9 @@ import FlutterMacOS
     return p
   }
   private func importSource(_ id: String) throws -> ChatLocation {
-    let user = FileManager.default.homeDirectoryForCurrentUser
-    if id == "official" || id == "xingchi" {
-      let kind: NativeClient = id == "official" ? .official : .xingchi
+    if id == "official" {
       return ChatLocation(
-        id: id, name: kind.name,
-        home: user.appendingPathComponent(id == "official" ? ".codex" : ".codex-xingchi"),
-        electron: kind.dataDirectory)
+        id: id, name: "官方订阅", home: OfficialClient.home, electron: OfficialClient.dataDirectory)
     }
     return try apiLocation(id)
   }
@@ -67,7 +63,7 @@ import FlutterMacOS
       guard let pid else { return [:] }
       return ["pid": Int(pid), "bytes": Int(ClientMemory.measure(pid)?.bytes ?? 0)]
     }
-    if !demo { result["official"] = status(NativeClient.official.running()?.processIdentifier) }
+    if !demo { result["official"] = status(OfficialClient.running()?.processIdentifier) }
     if !demo, let record = pool.shared.running()?.1 {
       var s = status(record.pid)
       s["compactRun"] = record.compactRun
@@ -134,17 +130,14 @@ import FlutterMacOS
       if method == "load" {
         var warning = ""
         if !initialized {
-          try store.load(seedExample: false)
+          try store.load()
           if !demo {
-            do {
-              try store.importXingchi(user: FileManager.default.homeDirectoryForCurrentUser)
-            } catch { warning = error.localizedDescription }
             let missed = try LocalKeys(layout: store.layout).migrate(
               store.list, readLegacy: LegacyKeychain().read)
             if !missed.isEmpty { warning = "请重新填写 API Key：" + missed.joined(separator: "、") }
           } else {
             _ = try store.save(
-              Profile(id: Profile.xingchiID, name: "星驰桌面版", endpoint: Profile.example.endpoint),
+              Profile(name: "日常开发", endpoint: "https://example.invalid/v1"),
               entered: "demo-0123456789")
             if CommandLine.arguments.contains("--trace-motion") {
               // Two equal PNGs and a different one reproduce the list repaint case.
@@ -166,7 +159,6 @@ import FlutterMacOS
           initialized = true
         }
         var extras = [String: String]()
-        if !demo && !store.list.contains(where: { $0.isXingchi }) { extras["xingchi"] = "星驰桌面版" }
         if pool.original.sessionsExist && pool.legacyOwner == nil { extras["legacy"] = "旧版切换器" }
         defer { store.cleanupError = nil }
         return [
@@ -205,11 +197,7 @@ import FlutterMacOS
         }.value
         guard deletion?.token == token else { throw Failure("请重新核对聊天记录。") }
         deletion = (token, Dictionary(uniqueKeysWithValues: checked.map { ($0.target.id, $0) }))
-        let xingchi = ids.contains { id in
-          guard let uuid = UUID(uuidString: id) else { return false }
-          return pool.windows[uuid]?.layout.xingchiUser != nil
-        }
-        return ["token": token, "count": checked.reduce(0) { $0 + $1.count }, "xingchi": xingchi]
+        return ["token": token, "count": checked.reduce(0) { $0 + $1.count }]
       case "delete":
         let token = deletion?.token
         let plan = deletion?.plans.removeValue(forKey: id)
@@ -316,10 +304,6 @@ import FlutterMacOS
         }
         let p = try profile(args["active"] as? String ?? id)
         if c.canFocus(p, owner: owner), let app = c.running()?.0 {
-          c.focus(app)
-        } else if owner.isXingchi && p.id == owner.id && old == nil,
-          let app = NativeClient.xingchi.running()
-        {
           c.focus(app)
         } else {
           guard args["revision"] as? String == p.revision.uuidString,

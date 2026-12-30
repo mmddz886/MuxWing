@@ -51,11 +51,7 @@ extension _HistoryPanel on _HomeState {
           'token': String token,
           'count': int count,
         } when token.isNotEmpty && count >= 0) {
-          final warning = data['xingchi'] == true ? '\n星驰桌面版也使用这些记录。' : '';
-          return (
-            token: token,
-            detail: '将清理 $count 条本地会话（含归档）、历史输入和索引。$warning',
-          );
+          return (token: token, detail: '将清理 $count 条本地会话（含归档）、历史输入和索引。');
         }
         throw '无法核对聊天记录，请重新勾选。';
       } catch (e) {

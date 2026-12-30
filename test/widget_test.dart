@@ -416,7 +416,7 @@ void main() {
             case 'previewDelete':
               expect(args, {'id': p.id});
               if (++checks == 1) throw '请先退出客户端。';
-              return {'count': 3, 'token': 'test-$checks', 'xingchi': true};
+              return {'count': 3, 'token': 'test-$checks'};
             case 'delete':
               deletes.add(args);
             case 'clear':
@@ -459,7 +459,6 @@ void main() {
       await tap(option);
       await tap(option);
       expect(find.textContaining('3 条本地会话'), findsOneWidget);
-      expect(find.textContaining('星驰桌面版'), findsOneWidget);
       await tap(
         find.descendant(
           of: find.byType(AlertDialog),
@@ -591,7 +590,7 @@ void main() {
     final api = Profile(
       id: uuid(),
       revision: uuid(),
-      name: '星驰',
+      name: '日常',
       url: 'https://example.org',
       keyID: uuid(),
     );
@@ -612,7 +611,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('订阅入口'), findsOneWidget);
     expect(find.text('打开'), findsNWidgets(3));
-    expect(find.byTooltip('打开星驰'), findsOneWidget);
+    expect(find.byTooltip('打开日常'), findsOneWidget);
     expect(find.widgetWithText(TextButton, '打开'), findsOneWidget);
     final buttons = find.text('打开');
     expect(

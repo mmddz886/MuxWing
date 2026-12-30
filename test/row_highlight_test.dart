@@ -18,7 +18,7 @@ void main() {
       dispatcher.platformBrightnessTestValue = brightness;
       addTearDown(dispatcher.clearPlatformBrightnessTestValue);
       final profiles = [
-        for (final name in ['星驰', 'KEY RUO', '熙数'])
+        for (final name in ['日常', 'Demo API', '评审'])
           Profile(
             id: uuid(),
             revision: uuid(),
@@ -47,7 +47,7 @@ void main() {
       expect(values(), [false, false, false]);
       await tap(boxes.first);
       expect(values(), [true, false, false]);
-      await tap(find.text('KEY RUO').last);
+      await tap(find.text('Demo API').last);
       expect(values(), [true, true, false]);
       await tap(find.text('全选'));
       expect(values(), [true, true, true]);

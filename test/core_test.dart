@@ -273,6 +273,45 @@ void main() {
     expect(events, contains('"namespace":"tools"'));
     expect(events, contains('"input":"yes"'));
   });
+  test('Windows 检测与启动仅保留允许的环境变量，忽略名称大小写', () {
+    const parent = {
+      'SystemRoot': r'C:\Windows',
+      'pAtH': r'C:\tools',
+      'ProgramFiles(x86)': r'C:\Program Files (x86)',
+      'LocalAppData': r'C:\Users\test\AppData\Local',
+      'USERPROFILE': r'C:\Users\test',
+      'Temp': r'C:\Temp',
+      'https_proxy': 'http://127.0.0.1:8080',
+      'SSL_CERT_FILE': r'C:\certs\ca.pem',
+      'Legacy_Api_Key': 'old-key',
+      'OPENAI_API_KEY': 'old-key',
+      'OpenAI_Base_Url': 'https://old.invalid',
+      'codex_api_key': 'old-key',
+      'CoDeX_Home': 'old-home',
+      'CODEX_CLI_PATH': 'old-helper',
+      'SWITCHER_PROVIDER_API_KEY': 'old-key',
+      'SWITCHER_COMPACT_RUN': 'old-run',
+      'MuxWing_Token': 'old-token',
+      'MUXWING_PORT': '9999',
+      'NODE_OPTIONS': 'old-options',
+      'UNRELATED_SECRET': 'private',
+    };
+    final system = WindowsHost.processEnvironment(parent);
+    expect(system, {
+      'SYSTEMROOT': parent['SystemRoot'],
+      'PATH': parent['pAtH'],
+      'PROGRAMFILES(X86)': parent['ProgramFiles(x86)'],
+      'LOCALAPPDATA': parent['LocalAppData'],
+      'USERPROFILE': parent['USERPROFILE'],
+      'TEMP': parent['Temp'],
+    });
+    final client = WindowsHost.processEnvironment(parent, forClient: true);
+    expect(client, {
+      ...system,
+      'HTTPS_PROXY': parent['https_proxy'],
+      'SSL_CERT_FILE': parent['SSL_CERT_FILE'],
+    });
+  });
   test('Windows 配置、端点绑定、轮换、重启加载及删除', () async {
     final dir = temp();
     Future<dynamic> fake(String m, Json a) async {

@@ -386,7 +386,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
         final dir = Directory.systemTemp.createTempSync();
         addTearDown(() => dir.deleteSync(recursive: true));
         final profiles = [
-          for (final name in ['星驰', '开发', '测试', '个人', '熙数'])
+          for (final name in ['日常', '开发', '测试', '个人', '评审'])
             Profile(
               id: uuid(),
               revision: uuid(),
@@ -416,10 +416,10 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
           }, fixedStage: true),
         );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('熙数'));
+        await tester.tap(find.text('评审'));
         await tester.pumpAndSettle();
         for (final (index, hint, query) in [
-          (0, '搜索名称或端点', '星驰'),
+          (0, '搜索名称或端点', '日常'),
           (1, '筛选模型', 'ASTRA'),
         ]) {
           final search = find.byIcon(Icons.search).at(index);
@@ -447,7 +447,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
           expect(find.byIcon(Icons.cancel), findsNothing);
         }
         expect(find.text('sol'), findsOneWidget);
-        await tester.tap(find.text('星驰'));
+        await tester.tap(find.text('日常'));
         await tester.pumpAndSettle();
         expect(find.text('筛选模型'), findsOneWidget);
         await tester.enterText(find.byType(TextField).last, 'astra');
@@ -472,7 +472,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
     addTearDown(() => dir.deleteSync(recursive: true));
     final cache = ModelCache(dir.path);
     final profiles = [
-      for (final name in ['星驰', '开发'])
+      for (final name in ['日常', '开发'])
         Profile(
           name: name,
           id: uuid(),
@@ -509,8 +509,8 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
     }
 
     expect(find.text('0 / 15'), findsNWidgets(2));
-    final open = find.byTooltip('打开星驰');
-    final edit = find.byTooltip('编辑星驰');
+    final open = find.byTooltip('打开日常');
+    final edit = find.byTooltip('编辑日常');
     expect(tester.getCenter(open).dx, lessThan(tester.getCenter(edit).dx));
     Color? actionColor(Finder action) => tester
         .widget<TextButton>(
@@ -543,13 +543,13 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
     await tap(find.text('完成'));
     expect(find.text('2 / 15'), findsOneWidget);
     expect(find.text('0 / 15'), findsOneWidget);
-    await tap(find.text('星驰'));
+    await tap(find.text('日常'));
     expect(find.text('已选 2 / 15'), findsOneWidget);
     await tap(edit);
     expect(find.text('编辑配置'), findsOneWidget);
     await tap(find.byTooltip('打开开发'));
     expect(find.text('编辑配置'), findsOneWidget);
-    expect(find.byTooltip('删除配置「星驰」'), findsOneWidget);
+    expect(find.byTooltip('删除配置「日常」'), findsOneWidget);
     expect(find.textContaining('勾选模型'), findsOneWidget);
     await tap(find.text('取消'));
     await tap(find.byTooltip('打开开发'));

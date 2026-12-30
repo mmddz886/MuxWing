@@ -58,17 +58,6 @@ struct RuntimeConfig {
         let old =
             FileManager.default.fileExists(atPath: layout.config.path)
             ? try String(contentsOf: layout.config, encoding: .utf8) : ""
-        if layout.xingchiUser != nil {
-            let original = try XingchiConfig(old)
-            let next = try original.updated(profile: p, base: base, catalogPath: file.path)
-            guard next != old else { return }
-            let backup = layout.root.appendingPathComponent("original-xingchi.toml")
-            if !FileManager.default.fileExists(atPath: backup.path) {
-                try Layout.write(Data(old.utf8), to: backup)
-            }
-            try Layout.write(Data(next.utf8), to: layout.config)
-            return
-        }
         let text = try render(p, base: base, existing: old, catalogPath: file.path)
         if !old.isEmpty && old != text {
             try Layout.write(Data(old.utf8), to: layout.root.appendingPathComponent("previous-config.toml"))
@@ -76,13 +65,9 @@ struct RuntimeConfig {
         try Layout.write(Data(text.utf8), to: layout.config)
     }
     static func environment(layout: Layout, value: String) -> [String: String] {
-        if layout.xingchiUser != nil {
-            return ["CODEX_HOME": layout.home.path, "CODEX_ELECTRON_USER_DATA_PATH": layout.electron.path,
-                "XINGCHI_API_KEY": value, variable: "", "OPENAI_API_KEY": "", "OPENAI_BASE_URL": "", "CODEX_API_KEY": ""]
-        }
         return [
             "CODEX_HOME": layout.home.path, "CODEX_ELECTRON_USER_DATA_PATH": layout.electron.path,
-            variable: value, "XINGCHI_API_KEY": "", "OPENAI_API_KEY": "", "OPENAI_BASE_URL": "", "CODEX_API_KEY": "",
+            variable: value, "OPENAI_API_KEY": "", "OPENAI_BASE_URL": "", "CODEX_API_KEY": "",
             "CODEX_APP_SERVER_FORCE_CLI": "1", "CODEX_APP_SERVER_USE_LOCAL_DAEMON": "0",
         ]
     }
@@ -201,16 +186,15 @@ struct LastEndpoint: Codable {
         }
     }
     func openOfficial() async throws {
-        let kind = NativeClient.official
-        if let app = kind.running() { focus(app); return }
+        if let app = OfficialClient.running() { focus(app); return }
         let c = NSWorkspace.OpenConfiguration()
         c.activates = true
         c.addsToRecentItems = false
         c.createsNewApplicationInstance = true
-        c.arguments = ["--user-data-dir=\(kind.dataDirectory.path)"]
+        c.arguments = ["--user-data-dir=\(OfficialClient.dataDirectory.path)"]
         c.environment = [
-            "CODEX_HOME": FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex").path,
-            "CODEX_ELECTRON_USER_DATA_PATH": kind.dataDirectory.path, RuntimeConfig.variable: "", "XINGCHI_API_KEY": "",
+            "CODEX_HOME": OfficialClient.home.path,
+            "CODEX_ELECTRON_USER_DATA_PATH": OfficialClient.dataDirectory.path, RuntimeConfig.variable: "",
             "OPENAI_API_KEY": "", "OPENAI_BASE_URL": "", "CODEX_API_KEY": "",
         ]
         _ = try await open(Self.desktopApp(), c)
@@ -252,7 +236,7 @@ struct LastEndpoint: Codable {
             let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/SwitcherCompact")
             let stock = try Self.stockCLI(in: installed)
             let fm = FileManager.default
-            guard layout.home.standardizedFileURL.path != fm.homeDirectoryForCurrentUser.appendingPathComponent(".codex").standardizedFileURL.path,
+            guard layout.home.standardizedFileURL.path != OfficialClient.home.standardizedFileURL.path,
                 fm.isExecutableFile(atPath: helper.path)
             else { throw Failure("找不到自动压缩组件或内置 Codex CLI。请更新切换器，或关闭该配置的自动压缩。") }
             overrides = [
@@ -342,7 +326,7 @@ struct LastEndpoint: Codable {
         }
         guard !Self.exited(app, pid: pid), lockOwner == pid, let date = app.launchDate,
             app.bundleIdentifier == Self.bundleID, !existing.contains(pid)
-        else { throw Failure("未能确认独立客户端已启动。原版和星驰版不会被关闭。") }
+        else { throw Failure("未能确认独立客户端已启动。官方客户端不会被关闭。") }
         let r = LaunchRecord(
             pid: app.processIdentifier, timestamp: date.timeIntervalSince1970, profile: p.id, revision: p.revision,
             responses: p.responses, endpoint: p.endpoint, name: p.name, dockIconID: owner.dockIconID, compactRun: compactRun)

@@ -194,6 +194,68 @@ class WindowsHost {
     throw '客户端仍在运行，请检查未完成的任务或手动退出。';
   }
 
+  // Windows variable names are case-insensitive. Only forward known settings,
+  // then add credentials and helper paths for this launch at the call site.
+  static Map<String, String> processEnvironment(
+    Map<String, String> parent, {
+    bool forClient = false,
+  }) {
+    const system = {
+      'SYSTEMROOT',
+      'SYSTEMDRIVE',
+      'WINDIR',
+      'COMSPEC',
+      'PATH',
+      'PATHEXT',
+      'TEMP',
+      'TMP',
+      'TMPDIR',
+      'OS',
+      'COMPUTERNAME',
+      'NUMBER_OF_PROCESSORS',
+      'PROCESSOR_ARCHITECTURE',
+      'PROCESSOR_ARCHITEW6432',
+      'PROCESSOR_IDENTIFIER',
+      'PROGRAMDATA',
+      'PROGRAMFILES',
+      'PROGRAMFILES(X86)',
+      'PROGRAMW6432',
+      'COMMONPROGRAMFILES',
+      'COMMONPROGRAMFILES(X86)',
+      'COMMONPROGRAMW6432',
+      'ALLUSERSPROFILE',
+      'PUBLIC',
+      'USERPROFILE',
+      'USERNAME',
+      'USERDOMAIN',
+      'HOME',
+      'HOMEDRIVE',
+      'HOMEPATH',
+      'APPDATA',
+      'LOCALAPPDATA',
+      'LANG',
+      'LC_ALL',
+      'TZ',
+    };
+    const network = {
+      'HTTP_PROXY',
+      'HTTPS_PROXY',
+      'ALL_PROXY',
+      'NO_PROXY',
+      'SSL_CERT_FILE',
+      'SSL_CERT_DIR',
+      'NODE_EXTRA_CA_CERTS',
+    };
+    final result = <String, String>{};
+    for (final entry in parent.entries) {
+      final name = entry.key.toUpperCase();
+      if (system.contains(name) || forClient && network.contains(name)) {
+        result[name] = entry.value;
+      }
+    }
+    return result;
+  }
+
   Future<String> executable() async {
     // Only accept a signed desktop application, never a CLI shim on PATH.
     final result = await Process.run(
@@ -220,6 +282,8 @@ foreach ($file in $paths) {
 }
 ''',
       ],
+      includeParentEnvironment: false,
+      environment: processEnvironment(Platform.environment),
       stdoutEncoding: utf8,
     );
     final exe = (result.stdout as String).trim();
@@ -373,14 +437,12 @@ supports_websockets = false
         exe,
         ['--user-data-dir=$dir'],
         mode: ProcessStartMode.detached,
+        includeParentEnvironment: false,
         environment: {
+          ...processEnvironment(Platform.environment, forClient: true),
           'CODEX_HOME': work,
           'CODEX_ELECTRON_USER_DATA_PATH': dir,
-          'SWITCHER_PROVIDER_API_KEY': key,
-          'XINGCHI_API_KEY': '',
-          'OPENAI_API_KEY': '',
-          'OPENAI_BASE_URL': '',
-          'CODEX_API_KEY': '',
+          if (key.isNotEmpty) 'SWITCHER_PROVIDER_API_KEY': key,
           if (p != null) ...{
             ...overrides,
             'CODEX_APP_SERVER_FORCE_CLI': '1',

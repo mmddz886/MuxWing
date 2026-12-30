@@ -39,18 +39,12 @@ struct ClientMemory: Equatable {
     }
 }
 
-/// Both native clients retain their existing homes and sign-in state.
-enum NativeClient: String, CaseIterable, Identifiable {
-    case official, xingchi
-    var id: Self { self }
-    var canCustomize: Bool { self == .xingchi }
-    var name: String { self == .official ? "官方订阅" : "星驰桌面版" }
-    var description: String { self == .official ? "使用原版账号和聊天记录" : "沿用星驰配置和聊天记录" }
-    var dataDirectory: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support")
-            .appendingPathComponent(self == .official ? "Codex" : "Codex-Xingchi")
-    }
-    @MainActor func running() -> NSRunningApplication? {
+enum OfficialClient {
+    static let home = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".codex")
+    static let dataDirectory = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/Codex")
+
+    @MainActor static func running() -> NSRunningApplication? {
         guard let pid = Launcher.lockOwner(in: dataDirectory), let app = NSRunningApplication(processIdentifier: pid),
             !app.isTerminated, app.bundleIdentifier == Launcher.bundleID
         else { return nil }
@@ -62,9 +56,7 @@ extension Layout {
     func window(_ id: UUID) -> Layout {
         Layout(
             root: root.appendingPathComponent("Windows", isDirectory: true).appendingPathComponent(
-                id.uuidString, isDirectory: true),
-            xingchiUser: id == Profile.xingchiID && root == Layout.user.root
-                ? FileManager.default.homeDirectoryForCurrentUser : nil)
+                id.uuidString, isDirectory: true))
     }
     var legacyMarker: URL { root.appendingPathComponent("original-window.json") }
 }

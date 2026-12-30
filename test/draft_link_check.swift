@@ -9,7 +9,7 @@ struct DraftLinkCheck {
       ? URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
       : FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     let pending = "下一步 + % # &?/\n继续 🧑‍💻"
-    var doc = ["from": "星驰", "to": "官方订阅", "section": "上次对话",
+    var doc = ["from": "日常", "to": "官方订阅", "section": "上次对话",
                "body": "用户：你好\n助手：你好！有什么我可以帮你的吗？", "pending": pending]
     let file = try HandoffPDF.write(doc, in: root)
     let message = HandoffPDF.prompt(file: file, pending: pending)!

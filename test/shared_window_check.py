@@ -101,7 +101,7 @@ def serve(provider):
 
 for n in ['a', 'b']:
     key = 'mw_' + n * 24
-    routes[key] = dict(ids=[model], preferred=model, port=serve(key), token=n+'-key', name='星驰' if n=='a' else 'KEY RUO')
+    routes[key] = dict(ids=[model], preferred=model, port=serve(key), token=n+'-key', name='日常' if n=='a' else 'Demo API')
 if '--compact' in sys.argv:
     next(iter(routes.values()))['compact'] = dict(threshold=2, resume=True)
 elif handoff and '--no-compression' not in sys.argv:
@@ -319,7 +319,7 @@ supports_websockets = false
                 assert len(prompts)==1
             fresh = result('new-default','thread/start',cwd=tmp)
             assert fresh['modelProvider'] == b and fresh['model'] == alias
-            assert labels[fresh['model']].endswith(' · KEY RUO')
+            assert labels[fresh['model']].endswith(' · Demo API')
             assert len(calls)==before
             print('PASS: global B stayed on new chat only, official resumed as official.', flush=True)
         before = len(calls)
@@ -347,7 +347,7 @@ supports_websockets = false
         assert 'marker-1' in histories[before] and 'marker-0' not in histories[before]
         assert len(prompts)==prompt_count
         if desktop and official:
-            assert labels[by_id['collaborationMode']['settings']['model']].endswith(' · 星驰')
+            assert labels[by_id['collaborationMode']['settings']['model']].endswith(' · 日常')
         print('PASS: restart, path and ID resume retained selection and history without replay.',flush=True)
         test = result(74, 'thread/start',model=other,cwd=tmp,approvalPolicy='never',sandbox='read-only',
                    dynamicTools=[dict(type='function',name='probe_step',description='Local test',
@@ -416,7 +416,7 @@ supports_websockets = false
             doc=drafts[0]['draft']
             if sys.platform == 'darwin':
                 record = drafts[0]['document']
-                assert (record['from'],record['to']) == ('星驰','官方订阅')
+                assert (record['from'],record['to']) == ('日常','官方订阅')
                 assert record['pending']=='' and 'marker-1' in record['body']
             assert 'marker-1' in doc and 'marker-0' not in doc and 'OK' in doc
             assert len(calls)==before
@@ -478,7 +478,7 @@ supports_websockets = false
                 assert calls[before:]==[(a,model)]
                 assert 'MW-STAR-01' in histories[-1] and 'official-history-only' not in histories[-1]
                 assert result(116,'thread/read',threadId=new,includeTurns=False)['thread']['model']==model
-                print('PASS: official -> 星驰, cancel, low effort, no autosend, one manual turn to 星驰.',flush=True)
+                print('PASS: official -> 日常, cancel, low effort, no autosend, one manual turn to 日常.',flush=True)
             # Exercise long-history summarization and a blocked send separately.
             assert result('long-resume','thread/resume',threadId=tid)['model']==other
             send(117,tid,a,message=[dict(type='text',text='long-history-'+'x'*1400)],model=other)

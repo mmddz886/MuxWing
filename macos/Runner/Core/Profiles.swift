@@ -24,11 +24,7 @@ struct Profile: Identifiable, Codable, Equatable {
     var icon: String? = nil
     var compact: CompactOptions? = nil
     static let standardModel = "gpt-6.3-astra"
-    static let example = Profile(name: "星驰 API", endpoint: "https://api.xingchiapi.com/v1")
-    static let xingchiID = UUID(uuidString: "020DA528-B522-467B-9087-271B408A0068")!
-    var isXingchi: Bool { id == Self.xingchiID }
-    var usesOriginalKey: Bool { isXingchi && keyID == nil && endpoint == Self.example.endpoint }
-    var hasCredential: Bool { keyID != nil || usesOriginalKey }
+    var hasCredential: Bool { keyID != nil }
     var needsBridge: Bool { !responses }
     var effectiveModel: String { model.isEmpty ? Self.standardModel : model }
     var host: String { URL(string: endpoint)?.host(percentEncoded: false) ?? endpoint }
@@ -104,14 +100,13 @@ struct Profile: Identifiable, Codable, Equatable {
 
 struct Layout {
     let root: URL
-    var xingchiUser: URL? = nil
     static var user: Layout {
         Layout(
             root: FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
                 "Library/Application Support/ChatGPT Switcher", isDirectory: true))
     }
-    var home: URL { xingchiUser?.appendingPathComponent(".codex-xingchi", isDirectory: true) ?? root.appendingPathComponent("CodexHome", isDirectory: true) }
-    var electron: URL { xingchiUser?.appendingPathComponent("Library/Application Support/Codex-Xingchi", isDirectory: true) ?? root.appendingPathComponent("DesktopData", isDirectory: true) }
+    var home: URL { root.appendingPathComponent("CodexHome", isDirectory: true) }
+    var electron: URL { root.appendingPathComponent("DesktopData", isDirectory: true) }
     var registry: URL { root.appendingPathComponent("profiles.json") }
     var instance: URL { root.appendingPathComponent("instance.json") }
     var last: URL { root.appendingPathComponent("last.json") }
@@ -158,7 +153,6 @@ struct LegacyKeychain {
         if status != errSecSuccess { throw Failure("无法访问 macOS 钥匙串（\(status)）。请解锁并允许本应用访问。") }
     }
     func read(_ p: Profile) throws -> String {
-        if p.usesOriginalKey { return try XingchiConfig.originalKey() }
         var q = try query(p)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -181,10 +175,10 @@ final class ProfileStore {
         self.layout = layout
         self.vault = vault ?? LocalKeys(layout: layout)
     }
-    func load(seedExample: Bool = true) throws {
+    func load() throws {
         try layout.prepare()
         if !FileManager.default.fileExists(atPath: layout.registry.path) {
-            list = seedExample ? [.example] : []
+            list = []
             return
         }
         do {
@@ -196,23 +190,6 @@ final class ProfileStore {
             locked = true
             throw Failure("配置列表无法读取。已保留原文件并暂停写入，请检查 profiles.json。")
         }
-    }
-    func importXingchi(user: URL) throws {
-        let marker = layout.root.appendingPathComponent("xingchi-imported.json")
-        guard !locked, !FileManager.default.fileExists(atPath: marker.path) else { return }
-        if !list.contains(where: { $0.isXingchi }) {
-            guard var profile = try XingchiConfig.initialProfile(user: user, settings: layout.root) else { return }
-            let name = profile.name
-            var n = 2
-            while list.contains(where: { $0.name.caseInsensitiveCompare(profile.name) == .orderedSame }) {
-                profile.name = name + " " + String(n)
-                n += 1
-            }
-            let next = [try profile.validated()] + list
-            try Layout.save(next, to: layout.registry)
-            list = next
-        }
-        try Layout.save(true, to: marker)
     }
     func resolve(_ p: Profile, entered: String) throws -> String {
         if !entered.isEmpty { return try Profile.validKey(entered) }

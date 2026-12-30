@@ -12,8 +12,11 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     String data(String file) =>
-        pngPrefix + base64Encode(File('assets/$file.png').readAsBytesSync());
-    final a = data('xingchi'), b = data('switcher');
+        pngPrefix + base64Encode(File(file).readAsBytesSync());
+    final a = data('assets/switcher.png');
+    final b = data(
+      'macos/Runner/Assets.xcassets/AppIcon.appiconset/app_icon_32.png',
+    );
     final profiles = [
       for (var i = 0; i < 3; i++)
         Profile(

@@ -33,7 +33,6 @@
 		FA000000000000000000000F /* HandoffPDF.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB000000000000000000000F /* HandoffPDF.swift */; };
 		FA000000000000000000000D /* DockClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB000000000000000000000D /* DockClient.swift */; };
 		FA000000000000000000000A /* Windows.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB000000000000000000000A /* Windows.swift */; };
-		FA0000000000000000000009 /* ShortcutSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0000000000000000000009 /* ShortcutSettings.swift */; };
 		FA0000000000000000000008 /* Runtime.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0000000000000000000008 /* Runtime.swift */; };
 		FA0000000000000000000007 /* Profiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0000000000000000000007 /* Profiles.swift */; };
 		FA0000000000000000000006 /* ProfileIcon.swift in Sources */ = {isa = PBXBuildFile; fileRef = FB0000000000000000000006 /* ProfileIcon.swift */; };
@@ -93,7 +92,6 @@
 		FB000000000000000000000F /* HandoffPDF.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/HandoffPDF.swift; sourceTree = "<group>"; };
 		FB000000000000000000000D /* DockClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/DockClient.swift; sourceTree = "<group>"; };
 		FB000000000000000000000A /* Windows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/Windows.swift; sourceTree = "<group>"; };
-		FB0000000000000000000009 /* ShortcutSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ShortcutSettings.swift; sourceTree = "<group>"; };
 		FB0000000000000000000008 /* Runtime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/Runtime.swift; sourceTree = "<group>"; };
 		FB0000000000000000000007 /* Profiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/Profiles.swift; sourceTree = "<group>"; };
 		FB0000000000000000000006 /* ProfileIcon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Core/ProfileIcon.swift; sourceTree = "<group>"; };
@@ -206,7 +204,6 @@
 				FB000000000000000000000F /* HandoffPDF.swift */,
 				FB000000000000000000000D /* DockClient.swift */,
 				FB000000000000000000000A /* Windows.swift */,
-				FB0000000000000000000009 /* ShortcutSettings.swift */,
 				FB0000000000000000000008 /* Runtime.swift */,
 				FB0000000000000000000007 /* Profiles.swift */,
 				FB0000000000000000000006 /* ProfileIcon.swift */,
@@ -409,7 +406,6 @@
 				FA000000000000000000000F /* HandoffPDF.swift in Sources */,
 				FA000000000000000000000D /* DockClient.swift in Sources */,
 				FA000000000000000000000A /* Windows.swift in Sources */,
-				FA0000000000000000000009 /* ShortcutSettings.swift in Sources */,
 				FA0000000000000000000008 /* Runtime.swift in Sources */,
 				FA0000000000000000000007 /* Profiles.swift in Sources */,
 				FA0000000000000000000006 /* ProfileIcon.swift in Sources */,

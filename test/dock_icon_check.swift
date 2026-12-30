@@ -46,8 +46,8 @@ import AppKit
     let client = DockClient(cache: root.appendingPathComponent("cache", isDirectory: true))
     client.restore()
     let original = pixels(NSWorkspace.shared.icon(forFile: source.path))
-    let provider = Profile.example
-    var owner = Profile(name: "星驰")
+    let provider = Profile(name: "测试", endpoint: "https://example.invalid/v1")
+    var owner = Profile(name: "日常")
     let plain = await client.prepare(source, owner: owner)
     precondition(plain == source)
     // A shared window has no profile icon. Prefer the Codex artwork inside
@@ -79,7 +79,7 @@ import AppKit
     var launched = record
     launched.dockIconID = owner.dockIconID
     precondition(launched.matches(provider, owner: owner))
-    owner.icon = try ProfileIcon.local(URL(fileURLWithPath: "assets/xingchi.png"))
+    owner.icon = try ProfileIcon.local(artwork)
     precondition(
       !legacy.matches(provider, owner: owner) && !launched.matches(provider, owner: owner))
     let second = await client.prepare(source, owner: owner)

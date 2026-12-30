@@ -10,9 +10,6 @@ struct LocalKeys: SecretVault {
     }
 
     private func reference(_ p: Profile) throws -> String {
-        // The original Xingchi profile predates keyID. Its identity is valid
-        // only for the original profile UUID and exact original endpoint.
-        if p.usesOriginalKey { return p.id.uuidString + ".original" }
         guard let ref = p.credentialReference else { throw Failure("请先填写并保存 API Key。") }
         return ref
     }
@@ -56,7 +53,11 @@ struct LocalKeys: SecretVault {
         let saved = try load()
         var entries = saved ?? [:]
         var missing: [String] = []
-        for p in profiles where p.hasCredential {
+        for p in profiles {
+            guard p.hasCredential else {
+                missing.append(p.name)
+                continue
+            }
             let ref = try reference(p)
             if saved == nil {
                 do { entries[ref] = try Profile.validKey(readLegacy(p)) }

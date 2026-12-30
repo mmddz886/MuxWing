@@ -61,10 +61,10 @@ void main() {
     addTearDown(() => dir.deleteSync(recursive: true));
     const CompressionPolicy(true).save(dir.path);
     final profiles = [
-      for (final name in ['星驰', 'KEY RUO', '开发环境', '测试环境', '个人项目', '熙数'])
+      for (final name in ['日常', 'Demo API', '开发环境', '测试环境', '个人项目', '评审'])
         Profile(
           name: name,
-          id: name == '星驰' ? xingchi : uuid(),
+          id: uuid(),
           revision: uuid(),
           url: 'https://example.com',
           keyID: uuid(),
@@ -151,16 +151,6 @@ void main() {
       await tester.pump();
     }
     await tester.pumpAndSettle();
-    if (listPreview != null) {
-      final context = tester.element(find.byType(Scaffold));
-      await tester.runAsync(
-        () => precacheImage(
-          const AssetImage('assets/xingchi.png'),
-          context,
-        ).timeout(const Duration(seconds: 5)),
-      );
-      await tester.pumpAndSettle();
-    }
     expect(find.text('38 / 90'), findsOneWidget);
     final countRight = tester.getTopRight(find.text('1 / 1')).dx;
     for (final (selected, total) in counts) {
@@ -180,9 +170,9 @@ void main() {
     final statusLeft = tester.getTopLeft(statuses.at(2)).dx;
     final memoryRight = tester.getTopRight(find.text('768 MiB')).dx;
     for (final (index, name, usage, count) in [
-      (2, '星驰', '768 MiB', '1 / 1'),
+      (2, '日常', '768 MiB', '1 / 1'),
       (3, '个人项目', '12.00 GiB', '12 / 128'),
-      (4, '熙数', '1.25 GiB', '未读取'),
+      (4, '评审', '1.25 GiB', '未读取'),
     ]) {
       final y = tester.getCenter(find.text(name)).dy;
       expect(tester.getTopLeft(statuses.at(index)).dx, closeTo(statusLeft, .5));
@@ -218,7 +208,7 @@ void main() {
     );
     expect(find.textContaining('example.com'), findsNothing);
     final lastRow = tester.getRect(
-      find.ancestor(of: find.text('熙数'), matching: find.byType(Ink)).first,
+      find.ancestor(of: find.text('评审'), matching: find.byType(Ink)).first,
     );
     final viewport = tester.getRect(find.byType(CustomScrollView).first);
     expect(lastRow.height, 36);

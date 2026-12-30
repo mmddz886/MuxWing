@@ -5,7 +5,7 @@ import Darwin
 extension Profile {
   // Keep the window's identity even when another provider is used for this conversation.
   var dockIconID: String? {
-    guard let icon else { return isXingchi ? "xingchi" : nil }
+    guard let icon else { return nil }
     return Data(SHA256.hash(data: Data(icon.utf8))).base64EncodedString()
   }
 }
@@ -25,12 +25,7 @@ extension Profile {
   }
 
   static func image(for owner: Profile) -> NSImage? {
-    guard let value = owner.icon else {
-      guard owner.isXingchi, let frameworks = Bundle.main.privateFrameworksURL else { return nil }
-      return NSImage(
-        contentsOf: frameworks.appendingPathComponent(
-          "App.framework/Resources/flutter_assets/assets/xingchi.png"))
-    }
+    guard let value = owner.icon else { return nil }
     let size = NSSize(width: 512, height: 512)
     let result = NSImage(size: size)
     let rect = NSRect(x: 50, y: 50, width: 412, height: 412)
@@ -80,7 +75,7 @@ extension Profile {
   // Finder custom icons are per bundle path. Never write to the installed app or
   // reuse a cached executable with a key. clonefile fails instead of copying GBs.
   func prepare(_ source: URL, owner: Profile) async -> URL {
-    let custom = owner.icon != nil || owner.isXingchi
+    let custom = owner.icon != nil
     guard let icon = custom ? Self.image(for: owner) : Self.codexIcon(in: source) else {
       return source
     }

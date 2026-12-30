@@ -72,8 +72,9 @@ macOS 侧栏沿用原版的 Swift 窗口动画。左栏宽 516 点，侧栏宽 3
 
 - macOS 使用同一 APFS 卷上的写时复制，为配置窗口建立临时应用副本，仅对副本设置 Finder 图标。不会改写或重签已安装的客户端。副本位于 ~/Library/Caches/com.bike.chatgptSwitcher/DockClients.noindex，客户端退出或切换器下次启动时清理已退出的副本。请从切换器启动，不要将临时副本固定到 Dock。磁盘不支持克隆或无法设置图标时会回退到原应用。若客户端自行指定了其他图标，可能覆盖 Finder 图标。
 
-- Mac 端沿用 ~/Library/Application Support/ChatGPT Switcher 和原版星驰目录。新旧版共用数据，修改会互相影响，避免同时运行。按原版方式运行，未启用 App Sandbox。api-keys.json 为明文文件，权限 0600。首次缺少该文件时会尝试从旧钥匙串迁移。请勿分享数据目录。
+- Mac 端沿用 `~/Library/Application Support/ChatGPT Switcher`。新建的 API 窗口在该目录下的 `Windows/<UUID>/` 中独立保存数据。新旧版共用数据，修改会互相影响，避免同时运行。按原版方式运行，未启用 App Sandbox。api-keys.json 为明文文件，权限 0600。首次缺少该文件时会尝试从旧钥匙串迁移。请勿分享数据目录。
 - Windows 数据位于 %LOCALAPPDATA%\ChatGPT Switcher。profiles.json 只存配置，keys.dat 由 Windows DPAPI 按当前用户保护。没有自动跨机同步，Windows 端需重新填写密钥。
+- Windows 启动 PowerShell 检测和桌面客户端时均关闭父进程环境继承。检测只传入允许的系统变量，桌面客户端还保留代理和证书设置。窗口目录、API 密钥、转接令牌和压缩参数按本次启动单独传入。依赖自定义环境变量的工具需要另行配置。
 - 单条及批量删除配置默认保留聊天。勾选「同时删除聊天记录」后先统计所选窗口的会话，确认后按配置逐项校验并消费本批清理计划。清理失败则保留相应配置。清理前请退出对应桌面和命令行客户端。Mac 端将备份移到废纸篓，Windows 端在对应 Codex 主目录内保留“ChatGPT 聊天记录-…”恢复文件夹。不要用索引备份直接覆盖整个数据库。
 - 支持从未归档的标准日期目录导入 JSONL。对已有会话按 ID 去重，归档和压缩文件不作为导入来源。清理额外覆盖归档与 .jsonl.zst。数据库版本不匹配、目录含链接或存在排队消息时可能拒绝操作。建议先备份。
 - 清理仅允许已登记的 API 窗口。官方订阅可能与命令行共用 ~/.codex，仅可作为导入来源。聚合订阅也不参与清理。请勿用生产数据测试未经验证的客户端版本。

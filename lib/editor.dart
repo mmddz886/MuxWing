@@ -276,9 +276,6 @@ extension _Editor on _HomeState {
           ? Icon(Icons.account_circle_outlined, size: 36, color: muted)
           : image(Image.memory(originalIcon!, width: 44));
     }
-    if (p.id == xingchi && value == null) {
-      return image(Image.asset('assets/xingchi.png', width: 44));
-    }
     if (value != null && value.startsWith(pngPrefix)) {
       try {
         return ClipRRect(
