@@ -38,6 +38,7 @@ extension _Editor on _HomeState {
     base = p ?? Profile.blank();
     icon = base.icon;
     responses = base.responses;
+    fastMode = base.fastMode;
     url.text = base.url;
     name.text = base.name;
     if (!await show(Panel.edit)) return;
@@ -706,6 +707,31 @@ extension _Editor on _HomeState {
                               : p == null
                               ? '保存后自动读取模型列表，请勾选要使用的模型。'
                               : '保存后点击配置行，勾选要使用的模型。',
+                          style: small.copyWith(color: muted, height: 1.5),
+                        ),
+                      ],
+                    ),
+                    Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 5,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(Icons.bolt_rounded, size: 17),
+                            const SizedBox(width: 5),
+                            const Text('快速模式', style: label),
+                            const Spacer(),
+                            Semantics(
+                              label: '快速模式',
+                              child: compactSwitch(fastMode, (v) {
+                                fastMode = v;
+                                changed();
+                              }),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          '对支持的模型请求优先处理，服务商可能额外收费。适用于此配置的独立窗口和聚合订阅，保存后重启对应窗口生效。',
                           style: small.copyWith(color: muted, height: 1.5),
                         ),
                       ],

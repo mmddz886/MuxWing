@@ -5,6 +5,7 @@ import 'package:muxwing/model.dart';
 import 'package:muxwing/connection.dart';
 import 'package:muxwing/catalog.dart';
 import 'package:muxwing/bridge.dart';
+import 'package:muxwing/service_tier.dart';
 import 'package:muxwing/windows.dart';
 import 'package:muxwing/history.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,6 +35,18 @@ Directory temp() {
 }
 
 void main() {
+  test('旧配置默认关闭快速模式，启用后校验和 JSON 往返保留设置', () {
+    final old = profile('https://example.com').toJson()..remove('fastMode');
+    expect(Profile.blank().fastMode, isFalse);
+    expect(Profile.from(old).fastMode, isFalse);
+    for (final enabled in [false, true]) {
+      final saved = Profile.from({...old, 'fastMode': enabled}).checked();
+      expect(saved.fastMode, enabled);
+      final encoded = jsonDecode(jsonEncode(saved));
+      expect(encoded['fastMode'], enabled);
+      expect(Profile.from(encoded).fastMode, enabled);
+    }
+  });
   test('地址规范化与密钥遮盖', () {
     expect(
       endpoint(' HTTPS://A.com/tenant/v2/responses/ '),
@@ -191,6 +204,51 @@ void main() {
     });
   }
   for (final responses in [true, false]) {
+    test('快速档透传，明确拒绝才提示，不自动降档或回显服务商错误 responses=$responses', () async {
+      final tiers = <String?>[];
+      final server = await serve((r) async {
+        expect(r.uri.path, responses ? '/responses' : '/chat/completions');
+        final data = jsonDecode(await utf8.decoder.bind(r).join());
+        expect(data['model'], 'selected');
+        tiers.add(data['service_tier']);
+        r.response.statusCode = 400;
+        r.response.write(
+          jsonEncode({
+            'error': {
+              'param': tiers.length == 2 ? 'model' : 'service_tier',
+              'code': 'unsupported_parameter',
+              'message': 'upstream-private-detail',
+            },
+          }),
+        );
+        await r.response.close();
+      });
+      final bridge = await LocalBridge.start(
+        profile(base(server), responses: responses),
+        'dummy',
+        allowed: {'selected'},
+      );
+      addTearDown(bridge.stop);
+      final client = HttpClient();
+      addTearDown(() => client.close(force: true));
+      for (final priority in [true, true, false]) {
+        final req = await client.postUrl(Uri.parse('${bridge.url}/responses'));
+        req.headers.set('authorization', 'Bearer ${bridge.token}');
+        req.write(
+          jsonEncode({
+            'model': 'selected',
+            'input': 'test',
+            if (priority) 'service_tier': 'priority',
+          }),
+        );
+        final res = await req.close();
+        expect(res.statusCode, 400);
+        final body = await utf8.decoder.bind(res).join();
+        expect(body, isNot(contains('upstream-private-detail')));
+        expect(body.contains(fastRejected), tiers.length == 1);
+      }
+      expect(tiers, ['priority', 'priority', null]);
+    });
     test('转接保留客户端选择的模型 responses=$responses', () async {
       final server = await serve((r) async {
         expect(r.uri.path, responses ? '/responses' : '/chat/completions');
@@ -373,15 +431,20 @@ void main() {
     WindowsHost host() => WindowsHost([], platform: fake, directory: dir.path);
     final w = host();
     await w.call('load', {});
-    final p = profile('https://api.example.com/v1');
+    final p = Profile.from({
+      ...profile('https://api.example.com/v1').toJson(),
+      'fastMode': true,
+    });
     await w.call('save', {'profile': p.toJson(), 'key': 'fake-test'});
     expect(w.registry.readAsStringSync(), isNot(contains('fake-test')));
     final other = host();
     await other.call('load', {});
+    expect(other.entries[p.id]!.fastMode, isTrue);
     expect(await other.resolve(p, ''), 'fake-test');
     final old = other.entries[p.id]!;
     await other.save(Profile.from({...old.toJson(), 'name': '改名'}), p.id, '');
     expect(other.entries[p.id]!.revision, old.revision);
+    expect(other.entries[p.id]!.fastMode, isTrue);
     final next = Profile.from({
       ...old.toJson(),
       'endpoint': 'https://changed.example.com',

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
@@ -435,6 +436,219 @@ void main() {
     url: url,
     compact: const CompactOptions(threshold: 42, resume: true),
   );
+  test('混合窗口保存 API 选择后仅对明确的官方用量限制提示一次，不代发消息', () async {
+    final site = profile('https://example.org');
+    final id = providerId(site);
+    final offers = <ApiSelection>[];
+    final offered = Completer<void>();
+    final hub = await SharedHub.start(
+      [site],
+      true,
+      (_, _) async => 'demo-key',
+      (_) async => false,
+      speed: true,
+      usageBlocked: (selection) async {
+        offers.add(selection);
+        offered.complete();
+      },
+      selection: (_, _) => (ids: [standardModel], v1: true),
+    );
+    addTearDown(hub.stop);
+    final channel = MuxChannel(hub.server.port, hub.token);
+    final manifest = await channel.request('routes');
+    expect(manifest['suggestApiOnly'], true);
+    expect(manifest['speedPicker'], true);
+    await channel.request('ready');
+    await expectLater(
+      channel.request('usage-blocked', {
+        'provider': id,
+        'model': 'not-selected',
+      }),
+      throwsFormatException,
+    );
+    final out = <Json>[], replies = <Json>[];
+    final router = MuxRouter(
+      hub.routes,
+      true,
+      channel,
+      out.add,
+      replies.add,
+      suggestApiOnly: true,
+    )..ready = true;
+    final alias = '$id/$standardModel';
+    void choose(String model, {bool saved = true}) {
+      router.fromClient({
+        'id': 'save',
+        'method': 'config/batchWrite',
+        'params': {
+          'edits': [
+            {'keyPath': 'model', 'value': model, 'mergeStrategy': 'upsert'},
+            {
+              'keyPath': 'model_reasoning_effort',
+              'value': 'medium',
+              'mergeStrategy': 'upsert',
+            },
+          ],
+        },
+      });
+      expect(out.removeAt(0)['method'], 'config/batchWrite');
+      final reply = <String, dynamic>{
+        'id': 'save',
+        if (saved) 'result': {'status': 'ok'} else 'error': {'code': -1},
+      };
+      router.fromServer(reply);
+      expect(replies.removeAt(0), reply);
+    }
+
+    Future<void> finishCheck(Json response, {bool switchBack = false}) async {
+      final check = out.removeAt(0);
+      expect(check['method'], 'account/rateLimits/read');
+      expect(check['params'], {'excludeResetCreditDetails': true});
+      if (switchBack) choose(standardModel);
+      router.fromServer({'id': check['id'], ...response});
+      await Future<void>.delayed(Duration.zero);
+      expect(out, isEmpty);
+      expect(replies, isEmpty);
+    }
+
+    choose(standardModel);
+    choose(alias, saved: false);
+    router.active.add('active');
+    choose(alias);
+    router.active.clear();
+    expect(out, isEmpty);
+    final exhausted = <String, dynamic>{
+      'result': {
+        'ordinaryUsageAllowed': false,
+        'rateLimits': {
+          'limitId': 'codex',
+          'rateLimitReachedType': 'rate_limit_reached',
+        },
+      },
+    };
+    choose(alias);
+    await finishCheck(exhausted, switchBack: true);
+    for (final response in <Json>[
+      {
+        'error': {'code': -1},
+      },
+      {
+        'result': {'ordinaryUsageAllowed': true},
+      },
+      {
+        'result': {
+          'rateLimits': {
+            'primary': {'usedPercent': 100},
+          },
+        },
+      },
+      {
+        'result': {
+          'ordinaryUsageAllowed': false,
+          'rateLimits': {
+            'rateLimitReachedType': 'rate_limit_reached',
+            'credits': {'hasCredits': true},
+          },
+        },
+      },
+      {
+        'result': {
+          'rateLimits': {
+            'limitId': 'other',
+            'rateLimitReachedType': 'rate_limit_reached',
+          },
+        },
+      },
+      {
+        'result': {
+          'rateLimitsByLimitId': {
+            'codex': {
+              'credits': {'unlimited': true},
+            },
+          },
+          'ordinaryUsageAllowed': false,
+        },
+      },
+    ]) {
+      choose(alias);
+      await finishCheck(response);
+    }
+    expect(offers, isEmpty);
+    choose(alias);
+    await finishCheck(exhausted);
+    await offered.future.timeout(const Duration(seconds: 3));
+    expect(offers, [(run: hub.run, provider: id, model: standardModel)]);
+    choose(alias);
+    expect(out, isEmpty);
+    // Desktop's own account request and result must pass through unchanged.
+    router.fromClient({'id': 'status', 'method': 'account/rateLimits/read'});
+    expect(out.single['id'], 'status');
+    router.fromServer({'id': 'status', ...exhausted});
+    expect(replies.single, {'id': 'status', ...exhausted});
+  });
+
+  test('仅 API 隐藏官方默认项，保留指定 API，失效别名不会落到其他站点', () {
+    const a = 'mw_aaaaaaaaaaaaaaaaaaaaaaaa', b = 'mw_bbbbbbbbbbbbbbbbbbbbbbbb';
+    final out = <Json>[], replies = <Json>[];
+    final router = MuxRouter(
+      {
+        for (final site in [a, b])
+          site: {
+            'name': site,
+            'ids': [standardModel],
+            'preferred': standardModel,
+          },
+      },
+      false,
+      MuxChannel(0, ''),
+      out.add,
+      replies.add,
+    )..ready = true;
+    final menu = router.menu([]);
+    expect(menu.map((r) => r['model']), [
+      '$a/$standardModel',
+      '$b/$standardModel',
+    ]);
+    expect(
+      menu.singleWhere((r) => r['isDefault'])['model'],
+      '$a/$standardModel',
+    );
+    router.fromClient({'id': 1, 'method': 'config/read'});
+    router.fromServer({
+      'id': 1,
+      'result': {
+        'config': <String, dynamic>{
+          'model': standardModel,
+          'profile': 'work',
+          'profiles': {
+            'work': {'model': '$b/$standardModel'},
+          },
+        },
+      },
+    });
+    final config = replies.single['result']['config'];
+    expect(config['model'], isNull);
+    expect(config['profiles']['work']['model'], '$b/$standardModel');
+    out.clear();
+    router.fromClient({'id': 2, 'method': 'thread/start'});
+    router.fromServer({
+      'id': out.single['id'],
+      'result': {'config': config},
+    });
+    expect(out.last['params']['modelProvider'], b);
+    expect(out.last['params']['model'], standardModel);
+    out.clear();
+    router.fromClient({'id': 3, 'method': 'thread/start'});
+    router.fromServer({
+      'id': out.single['id'],
+      'result': {
+        'config': {'model': 'mw_cccccccccccccccccccccccc/$standardModel'},
+      },
+    });
+    expect(replies.last['error'], isNotNull);
+    expect(out.single['method'], 'config/read');
+  });
+
   test('官方互切只提示新建聊天，误回确认也不能切换，API 直接切换，分支仍需确认', () async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
@@ -580,6 +794,7 @@ void main() {
       hub.token,
     ).request('routes');
     expect(manifest['official'], isTrue);
+    expect(manifest.containsKey('speedPicker'), isFalse);
     expect(requests, isEmpty);
     expect(hub.routes.keys, items.skip(1).map(providerId));
     expect(hub.routes.values.map((r) => r['name']), ['日常 (2)', '日常 (3)']);
@@ -628,6 +843,7 @@ void main() {
           'includeTurns',
           'allowProviderModelFallback',
           'deferGoalContinuation',
+          'serviceTier',
         ])
           k: {},
       },
@@ -641,6 +857,14 @@ void main() {
         ],
     });
     expect(Compatibility.inspect('a', schema).shared, isTrue);
+    expect(Compatibility.inspect('a', schema).speed, isTrue);
+    final noSpeed = Compatibility.inspect(
+      'older',
+      (name) => name == 'ThreadResumeParams' ? schema(name).replaceFirst('serviceTier', 'other') : schema(name),
+    );
+    expect(noSpeed.speed, isFalse);
+    expect(noSpeed.shared, isTrue);
+    expect(noSpeed.compact, isTrue);
     final noFork = Compatibility.inspect(
       'b',
       (name) => name == 'ThreadForkParams' ? '{}' : schema(name),

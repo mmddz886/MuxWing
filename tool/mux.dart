@@ -23,7 +23,11 @@ class MuxChannel {
       request.contentLength = bytes.length;
       request.add(bytes);
       final response = await request.close().timeout(
-        Duration(seconds: path == 'confirm' || path == 'draft' ? 120 : 8),
+        Duration(
+          seconds: const {'confirm', 'draft', 'usage-blocked'}.contains(path)
+              ? 120
+              : 8,
+        ),
       );
       if (response.statusCode != 200) throw const FormatException();
       return jsonDecode(await utf8.decoder.bind(response).join()) as Packet;
@@ -41,6 +45,8 @@ class MuxRouter {
   final MuxChannel channel;
   final Send server, client;
   final Future<void> Function()? flushClient;
+  final String Function(String)? preferredTier;
+  final bool suggestApiOnly;
   final aliases = <String, Choice>{};
   // origins are immutable CLI providers. bindings are the destinations
   // selected by the user, which may change only between API sites.
@@ -66,6 +72,9 @@ class MuxRouter {
   bool _checking = false;
   final _officialModels = <String>{};
   String? _officialDefault;
+  bool _checkingUsage = false, _suggested = false;
+  bool _preferenceLoaded = false;
+  Choice? _preference;
 
   // Older desktop sessions persisted the global picker alias as a thread
   // model. Its prefix is never evidence of this thread's provider.
@@ -78,6 +87,8 @@ class MuxRouter {
     this.server,
     this.client, {
     this.flushClient,
+    this.preferredTier,
+    this.suggestApiOnly = false,
     this.storage,
     this.summarize,
     this.compacting,
@@ -130,6 +141,82 @@ class MuxRouter {
   String get primary => official ? 'openai' : routes.keys.first;
   bool known(String? provider) =>
       provider == 'openai' ? official : routes.containsKey(provider);
+
+  // An unqualified preference belongs to the official picker. In API-only
+  // mode expose no such preference, so Desktop uses the visible menu default.
+  // Keep even stale API aliases: resolve() must reject an unavailable site.
+  String? _preferenceModel(dynamic config) {
+    if (config is! Map) return null;
+    final profiles = config['profiles'];
+    final profile = profiles is Map ? profiles[config['profile']] : null;
+    void filter(dynamic fields) {
+      if (official || fields is! Map) return;
+      final model = fields['model'];
+      if (model is String && !model.startsWith('mw_')) fields['model'] = null;
+    }
+
+    filter(config);
+    filter(profile);
+    final value = profile is Map
+        ? profile['model'] ?? config['model']
+        : config['model'];
+    return value is String ? value : null;
+  }
+
+  void _savedPreference(Object? value) {
+    _preferenceLoaded = true;
+    _preference = aliases[value];
+    if (_preference != null) unawaited(_checkUsage());
+  }
+
+  // Local Desktop applies the account limit before it creates a thread.
+  // Ask the stock server only after an API selection. Do not intercept or
+  // alter its usage responses, or send account data to the launcher.
+  Future<void> _checkUsage() async {
+    if (!suggestApiOnly ||
+        !official ||
+        !ready ||
+        _preference == null ||
+        _checkingUsage ||
+        _suggested ||
+        active.isNotEmpty ||
+        busy.isNotEmpty) {
+      return;
+    }
+    _checkingUsage = true;
+    try {
+      final usage = await _internal('account/rateLimits/read', {
+        'excludeResetCreditDetails': true,
+      });
+      final limits =
+          usage['rateLimitsByLimitId']?['codex'] ?? usage['rateLimits'];
+      final credits = limits?['credits'];
+      if (usage['ordinaryUsageAllowed'] == true ||
+          credits?['hasCredits'] == true ||
+          credits?['unlimited'] == true) {
+        return;
+      }
+      final blocked =
+          usage['ordinaryUsageAllowed'] == false ||
+          ((limits?['limitId'] == null || limits['limitId'] == 'codex') &&
+              (limits?['rateLimitReachedType'] != null ||
+                  limits?['spendControlReached'] == true));
+      final choice = _preference;
+      if (!blocked || choice == null || active.isNotEmpty || busy.isNotEmpty) {
+        return;
+      }
+      _suggested = true;
+      await channel.request('usage-blocked', {
+        'provider': choice.provider,
+        'model': choice.model,
+      });
+    } catch (_) {
+      // Offline or older clients can still choose API-only in MuxWing.
+    } finally {
+      _checkingUsage = false;
+    }
+  }
+
   File? _file(String tid) =>
       storage == null ? null : compactFile(storage!, 'route-$tid.json');
 
@@ -301,6 +388,7 @@ class MuxRouter {
       }
     }
     _startup.clear();
+    unawaited(_checkUsage());
   }
 
   void _route(Packet m) {
@@ -356,6 +444,38 @@ class MuxRouter {
         method == 'modelProvider/config/write') {
       throw '聚合订阅模式下请在 MuxWing 管理服务商。';
     }
+    if (method == 'config/read' &&
+        (!official || suggestApiOnly && !_preferenceLoaded)) {
+      _watch(m, (reply) {
+        final model = _preferenceModel(reply['result']?['config']);
+        client(reply);
+        if (official && !_preferenceLoaded && aliases.containsKey(model)) {
+          _savedPreference(model);
+        }
+      });
+      return;
+    }
+    if (official && suggestApiOnly && method == 'config/batchWrite') {
+      final edits = m['params']?['edits'];
+      final edit = edits is List
+          ? edits.whereType<Map>().where((entry) {
+              final key = entry['keyPath'];
+              return key == 'model' ||
+                  key is String &&
+                      key.startsWith('profiles.') &&
+                      key.endsWith('.model');
+            }).lastOrNull
+          : null;
+      if (edit != null) {
+        _watch(m, (reply) {
+          client(reply);
+          if (reply['result']?['status'] == 'ok') {
+            _savedPreference(edit['value']);
+          }
+        });
+        return;
+      }
+    }
     if (!const {
       'model/list',
       'thread/start',
@@ -373,6 +493,14 @@ class MuxRouter {
       return;
     }
     final Packet p = m['params'] ??= <String, dynamic>{};
+    // Desktop can create an unrelated title thread on its default provider
+    // with a copy of the user's first message. There is no source thread ID
+    // to verify. Never guess a destination from timing or the last selection.
+    if ((routes.length > 1 || official && routes.isNotEmpty) &&
+        (method == 'thread/start' && p['threadSource'] == 'thread_title' ||
+            method == 'turn/start' && p['turnTrigger'] == 'thread_title')) {
+      throw '无法核实自动标题任务的原服务商，已跳过。可手动重命名聊天。';
+    }
     if (method == 'model/list') {
       p.remove('cursor');
       p['modelProvider'] = primary;
@@ -420,7 +548,7 @@ class MuxRouter {
             return;
           }
           try {
-            final c = resolve(config['model'], requested ?? primary);
+            final c = resolve(_preferenceModel(config), requested ?? primary);
             if (requested != null && c.provider != requested) {
               reject(m, '默认模型和服务商不一致，请重新选择模型。');
               return;
@@ -546,6 +674,17 @@ class MuxRouter {
 
   void _start(Packet m, Choice c) {
     final p = m['params'];
+    final resume = m['method'] == 'thread/resume';
+    final target = resume ? bindings[p['threadId']] : c.provider;
+    if (preferredTier != null && target != null && target != 'openai') {
+      final key = alias(target, c.model);
+      // The destination profile owns speed, including implicit and resumed
+      // openings that may carry another provider's previous tier.
+      p['serviceTier'] = p['threadSource'] == 'thread_title'
+          ? 'default'
+          : preferredTier!(key);
+      if (p['config'] is Map) p['config'].remove('service_tier');
+    }
     p['modelProvider'] = c.provider;
     if (m['method'] == 'thread/fork') {
       p['deferGoalContinuation'] = true;
@@ -742,7 +881,13 @@ class MuxRouter {
       _pendingSettings[tid] = null;
       _rpc(
         'thread/settings/update',
-        sending ? {'threadId': tid, 'model': c.model} : p,
+        sending
+            ? {
+                'threadId': tid,
+                'model': c.model,
+                if (preferredTier != null) 'serviceTier': p['serviceTier'],
+              }
+            : p,
         (reply) {
           final snapshot = _pendingSettings.remove(tid);
           busy.remove(tid);

@@ -9,6 +9,7 @@ import 'model.dart';
 import 'model_cache.dart';
 
 typedef SwitchConsent = Future<bool> Function(SwitchPrompt prompt);
+typedef ApiSelection = ({String run, String provider, String model});
 
 // The consent prompt never includes chat content, credentials or thread IDs.
 // Only a separately authorized draft may be delivered to the new thread.
@@ -106,9 +107,10 @@ String providerId(Profile p) {
 // The control channel and each provider have separate ephemeral credentials.
 // Only the individual bridges receive API keys.
 class SharedHub {
-  SharedHub._(this.server, this.official, this.consent);
+  SharedHub._(this.server, this.official, this.consent, this._speed);
   final HttpServer server;
   final bool official;
+  final bool _speed;
   final SwitchConsent consent;
   final token = uuid() + uuid(), run = uuid();
   final ready = Completer<void>();
@@ -117,6 +119,7 @@ class SharedHub {
   final warnings = <String>[];
   bool _asking = false, _closed = false;
   Future<void> Function(Json)? _deliver;
+  Future<void> Function(ApiSelection)? _usageBlocked;
   String? _ticket;
   Timer? _expiry, _draftExpiry;
   String? _lastDraft;
@@ -136,7 +139,9 @@ class SharedHub {
     Backend call,
     SwitchConsent consent, {
     bool compact = true,
+    bool speed = false,
     Future<void> Function(Json)? deliver,
+    Future<void> Function(ApiSelection)? usageBlocked,
     CompressionPolicy? compression,
     required SiteModels? Function(Profile, String) selection,
   }) async {
@@ -145,9 +150,11 @@ class SharedHub {
       await HttpServer.bind(InternetAddress.loopbackIPv4, 0),
       official,
       consent,
+      speed,
     );
     try {
       hub._deliver = deliver;
+      if (official) hub._usageBlocked = usageBlocked;
       if (!compact) hub.warnings.add('当前 Codex 版本不支持自动压缩和续跑。');
       final available = profiles.map((p) => p.checked()).toList();
       // Assign names before discovery so an offline site never changes
@@ -194,6 +201,7 @@ class SharedHub {
           'name': names[p.id],
           'port': bridge.server.port,
           'token': bridge.token,
+          'fastMode': p.fastMode,
           if (compact && options != null) 'compact': options.toJson(),
         };
       }
@@ -227,8 +235,30 @@ class SharedHub {
           result = {
             'routes': routes,
             'official': official,
+            if (_speed && routes.isNotEmpty) 'speedPicker': true,
             if (_deliver != null) 'handoff': true,
+            if (_usageBlocked != null && routes.isNotEmpty)
+              'suggestApiOnly': true,
           };
+        case '/usage-blocked':
+          final notify = _usageBlocked;
+          final provider = body['provider'], model = body['model'];
+          if (notify == null ||
+              _asking ||
+              _ticket != null ||
+              !ready.isCompleted ||
+              provider is! String ||
+              model is! String ||
+              bridges[provider]?.allowed?.contains(model) != true) {
+            res.statusCode = 409;
+            return;
+          }
+          _asking = true;
+          try {
+            await notify((run: run, provider: provider, model: model));
+          } finally {
+            _asking = false;
+          }
         case '/draft':
           final draft = body['draft'], id = body['thread'];
           final document = body['document'];

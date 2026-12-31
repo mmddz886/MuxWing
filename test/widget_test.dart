@@ -1,5 +1,8 @@
+import 'dart:io';
 import 'package:muxwing/main.dart';
 import 'package:muxwing/model.dart';
+import 'package:muxwing/model_cache.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +10,145 @@ import 'package:flutter_test/flutter_test.dart';
 import 'profile_settings.dart';
 
 void main() {
+  testWidgets('快速模式编辑保存和复制保留选择，新增配置默认关闭', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(913, 584);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    var profile = Profile(
+      id: uuid(),
+      revision: uuid(),
+      name: '开发',
+      url: 'https://example.com',
+      keyID: uuid(),
+    );
+    final saves = <Json>[];
+    await tester.pumpWidget(
+      MuxWing((method, args) async {
+        if (method == 'load') {
+          return {
+            'profiles': [profile.toJson()],
+            'compressionRoot': dir.path,
+          };
+        }
+        if (method == 'poll') return {};
+        if (method == 'resolve') return 'demo-key';
+        if (method == 'save') {
+          saves.add(args);
+          profile = Profile.from(args['profile']);
+        }
+        return null;
+      }, fixedStage: true),
+    );
+    await tester.pumpAndSettle();
+    final fastSwitch = find.descendant(
+      of: find.byWidgetPredicate(
+        (widget) => widget is Semantics && widget.properties.label == '快速模式',
+      ),
+      matching: find.byType(CupertinoSwitch),
+    );
+    Future<void> tap(Finder finder) async {
+      await tester.ensureVisible(finder);
+      await tester.tap(finder);
+      await tester.pumpAndSettle();
+    }
+
+    await editProfile(tester, '开发');
+    expect(tester.widget<CupertinoSwitch>(fastSwitch).value, isFalse);
+    await tap(fastSwitch);
+    await tap(find.byTooltip('关闭面板'));
+    expect(find.text('放弃还没保存的修改？'), findsOneWidget);
+    await tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('取消')),
+    );
+    await tap(find.text('保存'));
+    expect(saves, hasLength(1));
+    expect(saves.single['profile']['fastMode'], isTrue);
+    expect(saves.single['key'], isEmpty);
+
+    await editProfile(tester, '开发');
+    expect(tester.widget<CupertinoSwitch>(fastSwitch).value, isTrue);
+    await tap(find.byTooltip('关闭面板'));
+    expect(find.byType(AlertDialog), findsNothing);
+    await openToolsMenu(tester);
+    await tap(find.text('配置分组'));
+    await tester.tap(
+      find.descendant(
+        of: find.byType(ExpansionTile),
+        matching: find.text('开发'),
+      ),
+      buttons: kSecondaryMouseButton,
+    );
+    await tester.pumpAndSettle();
+    await tap(find.text('复制配置（不含密钥）'));
+    expect(find.text('开发 副本'), findsOneWidget);
+    expect(tester.widget<CupertinoSwitch>(fastSwitch).value, isTrue);
+    final copiedKey = find.byWidgetPredicate(
+      (widget) =>
+          widget is TextField && widget.decoration?.hintText == '请输入 API Key',
+    );
+    expect(tester.widget<TextField>(copiedKey).controller!.text, isEmpty);
+    await tap(find.byTooltip('关闭面板'));
+    await tap(find.text('放弃修改'));
+    await addProfile(tester);
+    expect(tester.widget<CupertinoSwitch>(fastSwitch).value, isFalse);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('已开启快速模式时客户端接口不兼容会阻止启动并给出修复方法', (tester) async {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final profile = Profile(
+      id: uuid(),
+      revision: uuid(),
+      name: '快速 API',
+      url: 'https://example.com',
+      keyID: uuid(),
+      fastMode: true,
+    );
+    ModelCache(
+      dir.path,
+    ).save(profile, 'demo-key', ModelList(['demo'], false, {'demo'}));
+    final calls = <String>[];
+    await tester.pumpWidget(
+      MuxWing((method, args) async {
+        calls.add(method);
+        if (method == 'load') {
+          return {
+            'profiles': [profile.toJson()],
+            'compressionRoot': dir.path,
+          };
+        }
+        if (method == 'poll') {
+          return {
+            profile.id: {'last': profile.url},
+          };
+        }
+        if (method == 'resolve') return 'demo-key';
+        if (method == 'catalogCli') return '${dir.path}/missing-client';
+        return null;
+      }),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('打开快速 API'));
+    for (var i = 0; i < 30; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+      if (find.textContaining('快速模式接口未通过检查').evaluate().isNotEmpty) break;
+    }
+    expect(find.textContaining('快速模式接口未通过检查'), findsOneWidget);
+    expect(find.textContaining('更新 Codex'), findsOneWidget);
+    expect(calls, contains('catalogCli'));
+    expect(calls, isNot(contains('launch')));
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('官方订阅、切回运行中的窗口无需获取模型，未选模型只显示选择面板', (tester) async {
     final live = Profile(
       id: uuid(),
@@ -593,7 +735,48 @@ void main() {
     expect(commands, isNot(contains('hide')));
     await tester.pumpWidget(const SizedBox());
   });
-  testWidgets('聚合订阅整行和打开按钮均跳过选择，预览不读取密钥或启动客户端', (tester) async {
+  testWidgets('切换到仅 API 前无模型可用时保留原聚合窗口', (tester) async {
+    final dir = Directory.systemTemp.createTempSync();
+    addTearDown(() => dir.deleteSync(recursive: true));
+    final api = Profile(
+      id: uuid(),
+      revision: uuid(),
+      name: '日常',
+      url: 'https://example.org',
+      keyID: uuid(),
+    );
+    final commands = <String>[];
+    await tester.pumpWidget(
+      MuxWing((method, args) async {
+        commands.add(method);
+        if (method == 'load') {
+          return {
+            'profiles': [api.toJson()],
+            'compressionRoot': dir.path,
+          };
+        }
+        if (method == 'poll') {
+          return {
+            sharedWindow: {'pid': 42},
+          };
+        }
+        return null;
+      }),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('选择聚合模式'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仅 API'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('勾选要使用的模型'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(
+      commands.where(['shared', 'resolve', 'catalogCli'].contains),
+      isEmpty,
+    );
+    await tester.pumpWidget(const SizedBox());
+  });
+  testWidgets('聚合订阅区分常规和仅 API 入口，预览不读取密钥或启动客户端', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(516, 584);
     addTearDown(tester.view.resetPhysicalSize);
@@ -637,6 +820,15 @@ void main() {
       await tester.pump(const Duration(seconds: 5));
       await tester.pumpAndSettle();
     }
+    await tester.tap(find.byTooltip('选择聚合模式'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('仅 API'));
+    await tester.pumpAndSettle();
+    expect(find.text('仅 API'), findsOneWidget);
+    expect(find.textContaining('仅 0 个已选 API 模型'), findsNothing);
+    await tester.tap(buttons.at(1));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('仅 0 个已选 API 模型'), findsOneWidget);
     expect(
       commands.where(['catalogCli', 'resolve', 'shared'].contains),
       isEmpty,

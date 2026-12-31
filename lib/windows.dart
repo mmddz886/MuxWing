@@ -223,6 +223,7 @@ class WindowsHost {
           key.isNotEmpty ||
           p.model != old?.model ||
           p.responses != old?.responses ||
+          p.fastMode != old?.fastMode ||
           p.compact?.threshold != old?.compact?.threshold ||
           p.compact?.resume != old?.compact?.resume ||
           p.url != old?.url;
@@ -605,27 +606,32 @@ foreach ($file in $paths) {
     if (options != null && (options.threshold < 2 || options.threshold > 95)) {
       throw '压缩阈值应为 2 到 95。';
     }
-    if (options != null) {
+    final speed = !shared && p != null ? args['speedProvider'] as String? : null;
+    if (options != null || speed != null) {
       final stock = stockCli(exe);
       final helper = path.join(
         path.dirname(Platform.resolvedExecutable),
         'MuxWingCompact.exe',
       );
       if (!File(helper).existsSync()) {
-        throw '找不到自动压缩组件或内置 Codex CLI。请更新 MuxWing，或关闭该配置的自动压缩。';
+        throw '找不到 MuxWing 辅助组件或内置 Codex CLI，请更新客户端。';
       }
       checkPath(home(id));
       overrides.addAll({
         'CODEX_CLI_PATH': helper,
         'CODEX_APP_RUNTIME_CLI_PATH': helper,
         'MUXWING_STOCK_CLI': stock,
-        'MUXWING_COMPACT_RUN': shared ? p!.revision : uuid(),
+        'MUXWING_SPEED_PROVIDER': ?speed,
+        if (speed != null) 'MUXWING_SPEED_FAST': p!.fastMode ? '1' : '0',
+        if (options != null) ...{
+          'MUXWING_COMPACT_RUN': shared ? p!.revision : uuid(),
+          'MUXWING_COMPACT_LIMIT': options.threshold.toString(),
+          'MUXWING_COMPACT_RESUME': options.resume ? '1' : '0',
+        },
         if (shared) ...{
           'MUXWING_TOKEN': args['token'],
           'MUXWING_PORT': args['port'].toString(),
         },
-        'MUXWING_COMPACT_LIMIT': options.threshold.toString(),
-        'MUXWING_COMPACT_RESUME': options.resume ? '1' : '0',
       });
     }
     var key = shared || p == null ? '' : await resolve(p, '');

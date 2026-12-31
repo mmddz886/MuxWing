@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'connection.dart';
 import 'model.dart';
+import 'service_tier.dart';
 
 class LocalBridge {
   final HttpServer server;
@@ -34,12 +35,14 @@ class LocalBridge {
 
   Future<void> handle(HttpRequest request) async {
     final sink = request.response;
-    void fail(int status) {
+    void fail(int status, {bool fast = false}) {
       sink.statusCode = status;
       sink.headers.contentType = ContentType.json;
       sink.write(
         jsonEncode({
-          'error': {'message': '转接失败（HTTP $status），请检查模型、协议和端点。'},
+          'error': {
+            'message': fast ? fastRejected : '转接失败（HTTP $status），请检查模型、协议和端点。',
+          },
         }),
       );
     }
@@ -80,6 +83,7 @@ class LocalBridge {
       }
       final codec = ChatAdapter();
       List<int>? content;
+      var fast = false;
       if (route != 'models') {
         try {
           final Json body = jsonDecode(
@@ -89,6 +93,7 @@ class LocalBridge {
             fail(400);
             return;
           }
+          fast = body['service_tier'] == 'priority';
           content = utf8.encode(
             jsonEncode(profile.responses ? body : codec.encode(body)),
           );
@@ -114,8 +119,21 @@ class LocalBridge {
       }
       final res = await req.close().timeout(const Duration(minutes: 10));
       if (res.statusCode < 200 || res.statusCode >= 300) {
-        fail(res.statusCode >= 400 ? res.statusCode : 502);
-        await res.listen((_) {}).cancel();
+        var rejected = false;
+        if (fast && const {400, 403, 422}.contains(res.statusCode)) {
+          try {
+            final error = await bounded(
+              res.timeout(const Duration(seconds: 4)),
+              16384,
+            );
+            rejected = rejectsFast(jsonDecode(error));
+          } catch (_) {
+            // A non-JSON error must not leak upstream content.
+          }
+        } else {
+          await res.listen((_) {}).cancel();
+        }
+        fail(res.statusCode >= 400 ? res.statusCode : 502, fast: rejected);
         return;
       }
       if (profile.responses || route == 'models') {
@@ -299,6 +317,7 @@ class ChatAdapter {
     return {
       'model': model,
       'stream': false,
+      if (r['service_tier'] == 'priority') 'service_tier': 'priority',
       'messages': messages,
       if (defs.isNotEmpty) ...{
         'tools': defs,

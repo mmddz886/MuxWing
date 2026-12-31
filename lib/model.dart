@@ -109,7 +109,7 @@ class CompactOptions {
 class Profile {
   final String id, name, url, model, revision;
   final String? icon, keyID;
-  final bool responses;
+  final bool responses, fastMode;
   final CompactOptions? compact;
   Profile({
     required this.id,
@@ -120,6 +120,7 @@ class Profile {
     this.icon,
     this.keyID,
     this.responses = true,
+    this.fastMode = false,
     this.compact,
   });
   factory Profile.blank() => Profile(id: uuid(), revision: uuid());
@@ -132,6 +133,7 @@ class Profile {
     icon: data['icon'],
     keyID: data['keyID'],
     responses: data['responses'],
+    fastMode: data['fastMode'] ?? false,
     compact: data['compact'] == null
         ? null
         : CompactOptions.from(data['compact']),
@@ -162,6 +164,7 @@ class Profile {
       url: endpoint(url),
       model: model.trim(),
       responses: responses,
+      fastMode: fastMode,
       icon: icon,
       keyID: keyID,
     );
@@ -178,6 +181,7 @@ class Profile {
     'model': model,
     'endpoint': url,
     'responses': responses,
+    'fastMode': fastMode,
     if (compact != null) 'compact': compact!.toJson(),
     if (icon != null) 'icon': icon,
     if (keyID != null) 'keyID': keyID,

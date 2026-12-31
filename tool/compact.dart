@@ -8,6 +8,7 @@ import 'compact_engine.dart';
 import 'mux.dart';
 import 'handoff.dart';
 import 'gateway.dart';
+import 'speed_picker.dart';
 
 final env = Platform.environment;
 final sep = Platform.pathSeparator;
@@ -192,7 +193,11 @@ Future<void> run(List<String> args) async {
   final home = env['CODEX_HOME'];
   final run = env['MUXWING_COMPACT_RUN'];
   final limit = int.tryParse(env['MUXWING_COMPACT_LIMIT'] ?? '') ?? 0;
-  if (!wraps(args) || home == null || run == null || limit < 2 || limit > 95) {
+  final compact = run != null && limit >= 2 && limit <= 95;
+  final provider = shared ? null : env['MUXWING_SPEED_PROVIDER'];
+  final speed =
+      provider != null && RegExp(r'^mw_[0-9a-f]{24}$').hasMatch(provider);
+  if (!wraps(args) || home == null || (!compact && !speed)) {
     return direct();
   }
   final user = env[Platform.isWindows ? 'USERPROFILE' : 'HOME'];
@@ -204,21 +209,12 @@ Future<void> run(List<String> args) async {
   late final Directory root;
   late final status = File('${root.path}${sep}status.json');
   File file(String t) => compactFile(root, '$t.json');
-  late ServerSocket listener;
-  late Directory ipc;
-  final key = nonce();
-  late String command;
   try {
     root = compactDirectory(home);
     root.createSync(recursive: true);
     if (FileSystemEntity.isLinkSync(root.path)) {
       throw const FileSystemException('压缩数据目录异常。');
     }
-    ipc = Directory.systemTemp.createTempSync('muxwing-compact-');
-    listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final info = File('${ipc.path}${sep}channel.json');
-    atomicWrite(info, {'key': key, 'port': listener.port});
-    command = hookCommand(info.path);
   } catch (_) {
     return direct();
   }
@@ -227,6 +223,18 @@ Future<void> run(List<String> args) async {
   late CompactEngine engine;
   void write(IOSink sink, Packet msg) =>
       sink.add(utf8.encode('${jsonEncode(msg)}\n'));
+  void output(Packet msg) => write(stdout, msg);
+  // Speed comes from the API profile. Desktop keeps one real model entry.
+  final fast = env['MUXWING_SPEED_FAST'] == '1';
+  SpeedPicker? picker = speed
+      ? SpeedPicker(
+          output,
+          standalone: provider,
+          enabled: (_) => fast,
+          hasFast: fast,
+        )
+      : null;
+  void toDesktop(Packet msg) => (picker?.fromServer ?? output)(msg);
   final custom = <String>[];
   if (shared) {
     final channel = MuxChannel(
@@ -235,14 +243,24 @@ Future<void> run(List<String> args) async {
     );
     final manifest = await channel.request('routes');
     final Packet routes = manifest['routes'];
+    if (manifest['speedPicker'] == true) {
+      picker = SpeedPicker(
+        output,
+        enabled: (model) => routes[model.split('/').first]?['fastMode'] == true,
+        hasFast: routes.values.any((route) => route['fastMode'] == true),
+        boundProvider: (id) => router?.bindings[id],
+      );
+    }
     final summaryEnv = Map<String, String>.of(childEnv);
     router = MuxRouter(
       routes,
       manifest['official'] == true,
       channel,
       (m) => engine.fromClient(m),
-      (m) => write(stdout, m),
+      toDesktop,
       flushClient: stdout.flush,
+      preferredTier: picker?.preferredTier,
+      suggestApiOnly: manifest['suggestApiOnly'] == true,
       storage: root,
       refreshing: manifest['refreshing'] == true,
       summarize: manifest['handoff'] == true
@@ -268,9 +286,33 @@ Future<void> run(List<String> args) async {
       ]);
     }
     custom.addAll(['-c', 'model_provider="${router.primary}"']);
+    if (!router.official) {
+      // Desktop disables the entire local composer for an exhausted ChatGPT
+      // account, before thread/start. Keep the shared history and route files,
+      // but do not load or replace the mixed window's saved login for this run.
+      custom.addAll(['-c', 'cli_auth_credentials_store="ephemeral"']);
+    }
   }
-  final enabled =
-      router == null || router.routes.values.any((r) => r['compact'] != null);
+  final enabled = router == null
+      ? compact
+      : router.routes.values.any((r) => r['compact'] != null);
+  ServerSocket? listener;
+  Directory? ipc;
+  final key = nonce();
+  var command = '';
+  if (enabled) {
+    try {
+      ipc = Directory.systemTemp.createTempSync('muxwing-compact-');
+      listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final info = File('${ipc.path}${sep}channel.json');
+      atomicWrite(info, {'key': key, 'port': listener.port});
+      command = hookCommand(info.path);
+    } catch (_) {
+      await listener?.close();
+      await gateway?.stop();
+      return direct();
+    }
+  }
   final resume = router == null
       ? env['MUXWING_COMPACT_RESUME'] == '1'
       : router.routes.values.any((r) => r['compact']?['resume'] == true);
@@ -403,7 +445,7 @@ Future<void> run(List<String> args) async {
     enabled: enabled,
     policy: router?.options,
     server: (m) => write(p.stdin, m),
-    client: router?.fromServer ?? (m) => write(stdout, m),
+    client: router?.fromServer ?? toDesktop,
     command: command,
     threshold: limit,
     resume: resume,
@@ -422,17 +464,18 @@ Future<void> run(List<String> args) async {
   final timeout = !enabled
       ? null
       : Timer.periodic(const Duration(milliseconds: 250), (_) => engine.tick());
-  listener.listen((s) => handle(s, key, engine));
+  listener?.listen((s) => handle(s, key, engine));
+  final forward = router?.fromClient ?? engine.fromClient;
   void feed(String line, bool fromClient) {
     final sink = fromClient ? p.stdin : stdout;
     try {
       final packet = jsonDecode(line);
       if (packet is Packet) {
         if (fromClient) {
-          if (router != null) {
-            router.fromClient(packet);
+          if (picker != null) {
+            picker.fromClient(packet, forward);
           } else {
-            engine.fromClient(packet);
+            forward(packet);
           }
         } else {
           engine.fromServer(packet);
@@ -440,8 +483,8 @@ Future<void> run(List<String> args) async {
         return;
       }
     } catch (_) {
-      if (shared) {
-        stderr.writeln('MuxWing protocol mismatch. Stopping shared session.');
+      if (shared || picker != null) {
+        stderr.writeln('MuxWing protocol mismatch. Stopping session.');
         p.kill();
         return;
       }
@@ -449,7 +492,7 @@ Future<void> run(List<String> args) async {
       engine.disable();
       if (!fromClient || line.contains('"turn/start"')) return;
     }
-    if (shared) {
+    if (shared || picker != null) {
       p.kill();
       return;
     }
@@ -480,10 +523,10 @@ Future<void> run(List<String> args) async {
   timeout?.cancel();
   publish();
   unawaited(incoming.cancel());
-  await listener.close();
+  await listener?.close();
   await gateway?.stop();
   try {
-    ipc.deleteSync(recursive: true);
+    ipc?.deleteSync(recursive: true);
   } catch (_) {}
   await err;
   await stdout.flush();

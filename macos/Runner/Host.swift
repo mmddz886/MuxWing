@@ -202,6 +202,7 @@ import FlutterMacOS
       case "poll": return poll()
       case "catalogCli": return try Launcher.stockCLI(in: Launcher.desktopApp()).path
       case "turns":
+        if id == "muxwing" { return pool.shared.activeTurns() }
         let owner = try profile(id)
         return pool.windows[owner.id]?.activeTurns()
       case "restore":
@@ -266,7 +267,7 @@ import FlutterMacOS
         defer { consentPanel = nil }
         let accepted = await panel.ask()
         guard accepted, pool.shared.running()?.1 == record else { return false }
-        if args["notice"] != nil && args["detail"] != nil {
+        if args["notice"] != nil && args["detail"] != nil && args["purpose"] as? String != "apiOnly" {
           _ = preparing?.panel.endProgress()
           preparing = (run, panel)
           panel.showProgress()
@@ -350,7 +351,8 @@ import FlutterMacOS
               CompactOptions.self, from: JSONSerialization.data(withJSONObject: options))
           }
           try await c.switchTo(launchProfile.validated(), owner: owner, key: store.resolve(p, entered: ""),
-            catalog: Data(catalog.utf8), allowedToClose: old, useV1: args["useV1"] as? Bool == true)
+            catalog: Data(catalog.utf8), allowedToClose: old, useV1: args["useV1"] as? Bool == true,
+            speedProvider: args["speedProvider"] as? String)
         }
       case "import":
         let dst = try checkIdle(id).home

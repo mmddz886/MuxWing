@@ -21,6 +21,7 @@ import 'model_cache.dart';
 import 'windows.dart';
 import 'profile_backup.dart';
 import 'usage.dart';
+import 'official_quota.dart';
 import 'speed_test.dart';
 
 part 'editor.dart';
@@ -81,11 +82,20 @@ Widget _selectionBox(bool checked, VoidCallback? toggle) => SizedBox.square(
 
 void main(List<String> args) {
   WidgetsFlutterBinding.ensureInitialized();
+  final Backend host = Platform.isWindows
+      ? WindowsHost(args).call
+      : (method, args) => channel.invokeMethod(method, args);
   runApp(
     MuxWing(
-      Platform.isWindows
-          ? WindowsHost(args).call
-          : (method, args) => channel.invokeMethod(method, args),
+      (method, args) {
+        if (method == 'sharedQuota') {
+          return readSharedQuota(
+            args['root'] as String,
+            () async => await host('catalogCli', {}) as String,
+          );
+        }
+        return host(method, args);
+      },
       nativeDesktop: true,
       fixedStage: Platform.isMacOS || Platform.isWindows,
     ),
@@ -323,6 +333,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   List<ProgressRow> progress = [];
   final pendingCompression = <String, int>{};
   SharedHub? hub;
+  OfficialQuota? quota;
+  Future<void>? quotaPending;
+  DateTime? quotaChecked;
+  bool preferredApiOnly = false;
   Timer? timer, toast;
   Panel? panel;
   int transition = 0;
@@ -343,6 +357,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Profile base = Profile.blank();
   String? icon;
   bool responses = true,
+      fastMode = false,
       reveal = false,
       success = false,
       loaded = false,
@@ -393,6 +408,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     url: url.text,
     model: base.model,
     responses: responses,
+    fastMode: fastMode,
     compact: base.compact,
     icon: icon,
     keyID: base.keyID,
@@ -468,7 +484,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     });
     load(first: true);
     timer = Timer.periodic(const Duration(seconds: 4), (_) {
-      if (loaded && busy.isEmpty) refresh();
+      if (loaded && busy.isEmpty) {
+        refresh();
+        if (WidgetsBinding.instance.lifecycleState ==
+            AppLifecycleState.resumed) {
+          refreshQuota();
+        }
+      }
     });
   }
 
@@ -505,6 +527,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     } else if (loaded && busy.isEmpty) {
       refresh();
       if (desktopAvailable != true) checkDesktop();
+      refreshQuota(maxAge: const Duration(seconds: 30));
       if (panel == Panel.settings) readLogin();
     }
   }
@@ -517,6 +540,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     try {
       final found = preview || await call('desktopAvailable') != false;
       update(() => desktopAvailable = found);
+      if (mounted && found) refreshQuota();
       if (found && wasMissing && mounted) {
         final icon = await call('officialIcon');
         update(() => originalIcon = icon);
@@ -527,7 +551,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> openSubscription(bool shared) async {
+  Future<void> openSubscription(bool shared, {bool? apiOnly}) async {
     if (busy.isNotEmpty || !loaded) return;
     final id = shared ? sharedWindow : official;
     if (info(id)['pid'] == null && desktopAvailable != true) {
@@ -552,7 +576,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       }
     }
     if (shared) {
-      await openShared();
+      await openShared(apiOnly: apiOnly);
     } else {
       await open(null);
     }
@@ -748,6 +772,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     probe?.stop();
     probe = null;
     icon = null;
+    fastMode = false;
     pruneImages();
     stored = '';
     reveal = false;
@@ -927,7 +952,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         final options = compression == null
             ? p.compact
             : compression!.effective;
-        if (options != null && !(await Compatibility.check(cli)).compact) {
+        final compatibility = await Compatibility.check(cli);
+        if (p.fastMode && !compatibility.speed) {
+          throw '「${p.name}」已开启快速模式，但当前 Codex 的快速模式接口未通过检查。请更新 Codex，或在编辑配置中关闭快速模式后重试。';
+        }
+        if (options != null && !compatibility.compact) {
           if (!await confirm(
             '暂时关闭自动压缩？',
             '当前 Codex 的压缩接口未通过检查。仅本次停用自动压缩和续跑，保留原设置。',
@@ -950,6 +979,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           'catalog': catalog.json,
           'useV1': models.v1,
           'selectedModel': catalog.selected,
+          if (catalog.hasFast && compatibility.speed)
+            'speedProvider': providerId(p),
+          'fastMode': p.fastMode,
           'revision': p.revision,
         });
       }
@@ -1087,8 +1119,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     List<Widget> children, {
     bool bottom = false,
     double spacing = 10,
+    bool dense = false,
   }) => Container(
-    height: bottom ? 62 : 64,
+    height: (bottom ? 62.0 : 64.0) - (dense ? 11 : 0),
     padding: const EdgeInsets.symmetric(horizontal: 24),
     decoration: BoxDecoration(
       border: Border(
@@ -1226,7 +1259,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     final highlight = accent.withValues(alpha: dark ? .15 : .075);
     return Ink(
       color: selected ? highlight : null,
-      height: _rowHeight,
+      // Keep the title aligned with the original row while bringing the
+      // secondary line closer to it.
+      height: shared ? _rowHeight - 5 : _rowHeight,
+      padding: shared ? const EdgeInsets.only(top: 5) : null,
       child: InkWell(
         onSecondaryTap: shared && running
             ? () => openShared(manage: true)
@@ -1259,7 +1295,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                             ? warning
                                   ? '${hub!.warnings.join("\n")}\n右键管理聚合订阅'
                                   : '点击切回窗口，右键管理聚合订阅'
-                            : '官方订阅和已勾选的 API 模型'
+                            : '按下方所选模式打开聚合订阅'
                       : p == null
                       ? '使用原版账号和聊天记录'
                       : '$name\n${activeP!.url}\n${count == null ? "点击查看可用模型" : "已选 ${count.selected} / ${count.total} 个模型，点击修改"}${dragIndex == null ? "" : "\n按住拖动排序"}',
@@ -1516,6 +1552,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   }
 
   Widget list(double width) {
+    // Leave six API rows visible at the minimum desktop height.
+    final dense = MediaQuery.sizeOf(context).height < 606;
     final clients = runningSummary;
     final summary = notice.isNotEmpty
         ? notice
@@ -1543,21 +1581,16 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ),
           ),
           if (loaded)
-            Row(
-              children: [
-                desktopAction('快捷切换', Icons.search_rounded, quickSwitch),
-                desktopAction(
-                  '设置',
-                  Icons.settings_outlined,
-                  () => openTool(Panel.settings),
-                  badge:
-                      hasUpdate ||
-                      shortcutError.isNotEmpty ||
-                      settingsError.isNotEmpty,
-                ),
-              ],
+            desktopAction(
+              '设置',
+              Icons.settings_outlined,
+              () => openTool(Panel.settings),
+              badge:
+                  hasUpdate ||
+                  shortcutError.isNotEmpty ||
+                  settingsError.isNotEmpty,
             ),
-        ]),
+        ], dense: dense),
         Expanded(
           child: CustomScrollView(
             slivers: [
@@ -1583,6 +1616,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                           color: edge,
                         ),
                         row(shared: true),
+                        sharedDetails(),
                       ]),
                       const SizedBox(height: 4),
                       apiHeading(width - 48),
@@ -1660,6 +1694,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ),
           ],
           bottom: true,
+          dense: dense,
           spacing: 16,
         ),
       ],

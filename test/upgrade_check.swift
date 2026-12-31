@@ -34,6 +34,16 @@ private struct InterleavingVault: SecretVault {
         precondition(Layout.user(in: support).home == original.home)
 
         let p = Profile(name: "日常", endpoint: "https://example.invalid/v1", keyID: UUID())
+        // Registries saved before the switch default to standard speed.
+        let encoded = try JSONEncoder().encode(p)
+        var oldProfile = try JSONSerialization.jsonObject(with: encoded) as! [String: Any]
+        oldProfile.removeValue(forKey: "fastMode")
+        let migrated = try JSONDecoder().decode(Profile.self, from: JSONSerialization.data(withJSONObject: oldProfile))
+        precondition(!migrated.fastMode)
+        var fastProfile = migrated
+        fastProfile.fastMode = true
+        let restoredFast = try JSONDecoder().decode(Profile.self, from: JSONEncoder().encode(fastProfile))
+        precondition(restoredFast.fastMode && restoredFast.id == migrated.id)
         try Layout.save([p], to: original.registry)
         try Layout.write(Data("partial".utf8), to: Layout(root: current).home.appendingPathComponent("config.toml"))
         let store = ProfileStore(layout: Layout.user(in: support))

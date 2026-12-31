@@ -228,23 +228,32 @@ struct LastEndpoint: Codable {
         return stock
     }
     func switchTo(_ p: Profile, owner: Profile, key: String, catalog: Data, allowedToClose: LaunchRecord?,
-                  shared: (port: Int, token: String, run: String)? = nil, useV1: Bool = false) async throws {
+                  shared: (port: Int, token: String, run: String)? = nil, useV1: Bool = false,
+                  speedProvider: String? = nil) async throws {
         let installed = try Self.desktopApp()
         let compactRun = shared?.run ?? p.compact.map { _ in UUID().uuidString }
         var overrides = [String:String]()
-        if let options = p.compact, let compactRun {
+        if p.compact != nil || speedProvider != nil {
             let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/MuxWingCompact")
             let stock = try Self.stockCLI(in: installed)
             let fm = FileManager.default
             guard layout.home.standardizedFileURL.path != OfficialClient.home.standardizedFileURL.path,
                 fm.isExecutableFile(atPath: helper.path)
-            else { throw Failure("找不到自动压缩组件或内置 Codex CLI。请更新 MuxWing，或关闭该配置的自动压缩。") }
+            else { throw Failure("找不到 MuxWing 辅助组件或内置 Codex CLI，请更新客户端。") }
             overrides = [
                 "CODEX_CLI_PATH": helper.path, "CODEX_APP_RUNTIME_CLI_PATH": helper.path,
                 "CODEX_APP_SERVER_FORCE_CLI":"1", "CODEX_APP_SERVER_USE_LOCAL_DAEMON":"0",
-                "MUXWING_STOCK_CLI": stock.path, "MUXWING_COMPACT_RUN":compactRun,
-                "MUXWING_COMPACT_LIMIT":String(options.threshold), "MUXWING_COMPACT_RESUME":options.resume ? "1":"0"
+                "MUXWING_STOCK_CLI": stock.path
             ]
+            if let options = p.compact, let compactRun {
+                overrides["MUXWING_COMPACT_RUN"] = compactRun
+                overrides["MUXWING_COMPACT_LIMIT"] = String(options.threshold)
+                overrides["MUXWING_COMPACT_RESUME"] = options.resume ? "1" : "0"
+            }
+            if let speedProvider, shared == nil {
+                overrides["MUXWING_SPEED_PROVIDER"] = speedProvider
+                overrides["MUXWING_SPEED_FAST"] = p.fastMode ? "1" : "0"
+            }
         }
         if let shared {
             overrides["MUXWING_PORT"] = String(shared.port)

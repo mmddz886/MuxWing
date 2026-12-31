@@ -2,13 +2,15 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
+import 'service_tier.dart';
 
 final modelIdPattern = RegExp(r'^[a-zA-Z0-9_./:+@-]{1,191}$');
 
 class ModelCatalog {
   final String selected;
   final String json;
-  const ModelCatalog._(this.selected, this.json);
+  final bool hasFast;
+  const ModelCatalog._(this.selected, this.json, this.hasFast);
 
   // Only IDs come from the provider. Capabilities and instructions must come
   // from the local client, never from an untrusted /models response.
@@ -50,12 +52,14 @@ class ModelCatalog {
             'priority': models.length,
           }
           ..remove('upgrade')
+          ..remove('default_service_tier')
           ..remove('availability_nux'),
       );
     }
     return ModelCatalog._(
       available.contains(preferred) ? preferred : available.first,
       jsonEncode({'models': models}),
+      models.any(offersFast),
     );
   }
 

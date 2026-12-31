@@ -5,12 +5,13 @@ import 'dart:isolate';
 
 class Compatibility {
   final String version;
-  final bool shared, compact, handoff;
+  final bool shared, compact, handoff, speed;
   const Compatibility(
     this.version,
     this.shared,
     this.compact, [
     this.handoff = false,
+    this.speed = false,
   ]);
   static const unavailable = Compatibility('版本未知', false, false);
   static (String, int, DateTime, DateTime)? _stamp;
@@ -80,7 +81,14 @@ class Compatibility {
           'baseInstructions',
           'developerInstructions',
         ]);
-    return Compatibility(version, shared, compact, handoff);
+    final speed = [
+      'ThreadStartParams',
+      'ThreadResumeParams',
+      'ThreadForkParams',
+      'ThreadSettingsUpdateParams',
+      'TurnStartParams',
+    ].every((file) => has(file, ['serviceTier']));
+    return Compatibility(version, shared, compact, handoff, speed);
   }
 
   static Future<Compatibility> _probe(String cli) async {

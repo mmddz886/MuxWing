@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 model = "gpt-6.3-astra"
 routes = {}
 calls = []
+tiers = []
 histories = []
 prompts = []
 tool_calls = []
@@ -22,7 +23,10 @@ long_mode = False
 long_start = 0
 ready = threading.Event()
 consent = False
-official = '--api-only' not in sys.argv
+desktop = '--desktop' in sys.argv
+speed = '--speed' in sys.argv
+switch_modes = desktop and '--api-only' in sys.argv
+official = switch_modes or '--api-only' not in sys.argv
 handoff = '--handoff' in sys.argv
 refreshing = '--refresh' in sys.argv
 drafts = []
@@ -43,6 +47,7 @@ class Mock(BaseHTTPRequestHandler):
             assert auth == 'Bearer ' + expected['token']
             assert body['model'] == model
             calls.append((self.server.provider, body['model']))
+            tiers.append(body.get('service_tier'))
             histories.append(str(body['input']))
             if stall_summary:
                 time.sleep(18)
@@ -76,7 +81,9 @@ class Mock(BaseHTTPRequestHandler):
         if self.path == '/draft':
             drafts.append(body)
             draft_ready.set()
-        manifest = {'routes': routes, 'official': official, 'handoff': handoff}
+        manifest = {'routes': routes, 'official': official, 'handoff': handoff,
+                    'speedPicker': speed,
+                    'suggestApiOnly': switch_modes and official}
         if self.path == '/routes' and refreshing:
             a, b = routes
             manifest.update(refreshing=True, routes={
@@ -101,7 +108,7 @@ def serve(provider):
 
 for n in ['a', 'b']:
     key = 'mw_' + n * 24
-    routes[key] = dict(ids=[model], preferred=model, port=serve(key), token=n+'-key', name='日常' if n=='a' else 'Demo API')
+    routes[key] = dict(ids=[model], preferred=model, port=serve(key), token=n+'-key', name='日常' if n=='a' else 'Demo API', fastMode=False)
 if '--compact' in sys.argv:
     next(iter(routes.values()))['compact'] = dict(threshold=2, resume=True)
 elif handoff and '--no-compression' not in sys.argv:
@@ -124,10 +131,11 @@ supports_websockets = false
                MUXWING_PORT=str(port), MUXWING_STOCK_CLI=str(Path(sys.argv[2]).resolve()),
                MUXWING_COMPACT_RUN='mock', MUXWING_COMPACT_LIMIT='90',
                HTTP_PROXY='http://127.0.0.1:1', HTTPS_PROXY='http://127.0.0.1:1', NO_PROXY='127.0.0.1')
-    if handoff and '--desktop' in sys.argv:
+    if (handoff and desktop) or switch_modes:
         # Exercise the official -> API direction without an account or an external endpoint.
         loopback = f"http://127.0.0.1:{serve('openai')}/v1"
-        env.update(OPENAI_BASE_URL=loopback, OPENAI_API_KEY='local-offline')
+        if handoff:
+            env.update(OPENAI_BASE_URL=loopback, OPENAI_API_KEY='local-offline')
         config = Path(tmp)/'config.toml'
         config.write_text(f'openai_base_url = "{loopback}"\n'+config.read_text())
         (Path(tmp)/'auth.json').write_text(json.dumps({'OPENAI_API_KEY':'local-offline'}))
@@ -170,8 +178,35 @@ supports_websockets = false
         assert restored['collaborationMode']['settings']['reasoning_effort'] == previous['collaborationMode']['settings']['reasoning_effort']
         return restored
 
+    def check_speed_menu(choices):
+        if not speed:
+            return
+        assert not any(r['model'].startswith('mw_fast/') for r in choices)
+        for provider in routes:
+            rows = [r for r in choices if r['model'] == provider+'/'+model]
+            assert len(rows) == 1
+            assert '⚡' not in rows[0]['displayName']
+            assert not rows[0].get('serviceTiers')
+            assert not rows[0].get('additionalSpeedTiers')
+            assert rows[0].get('defaultServiceTier') is None
+
+    def restart(i, early_model=None):
+        global p, timer
+        timer.cancel()
+        p.stdin.close()
+        p.wait(timeout=8)
+        ready.clear()
+        p = subprocess.Popen([str(Path(sys.argv[1]).resolve()), 'app-server'], cwd=tmp, env=env,
+                         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+        timer = threading.Timer(40, p.kill)
+        timer.start()
+        result(i,'initialize',clientInfo={'name':'muxwing_test','version':'1'})
+        assert ready.wait(6)
+        if early_model is not None:
+            assert result('early-read', 'config/read')['config']['model'] == early_model
+        check_speed_menu(result(i+1,'model/list')['data'])
+
     try:
-        desktop = '--desktop' in sys.argv
         result('__codex_initialize__' if desktop else 1, 'initialize',
                capabilities=dict(experimentalApi=desktop), clientInfo={'name': 'muxwing_test', 'version': '1'})
         if desktop:
@@ -191,6 +226,29 @@ supports_websockets = false
                 first = result('thread/start:first', 'thread/start', model=model,
                                cwd=tmp, approvalPolicy='never', sandbox='read-only')
                 assert first['modelProvider'] == 'openai' and not calls
+            if switch_modes:
+                # Start as mixed with a saved login and official default. A
+                # provider-only launch must never adopt this account or chat.
+                original = first['thread']['id']
+                result('name', 'thread/name/set', threadId=original, name='mock official')
+                result('select-official', 'config/batchWrite', edits=[
+                    dict(keyPath='model', value=model, mergeStrategy='replace')])
+                login = result('mixed-account', 'account/read', refreshToken=False)
+                assert login['requiresOpenaiAuth'] and login['account']['type'] == 'apiKey'
+                saved_login = (Path(tmp)/'auth.json').read_bytes()
+                official = False
+                restart(200)
+                account = result('api-account', 'account/read', refreshToken=False)
+                assert account['account'] is None and not account['requiresOpenaiAuth']
+                config = result('api-config', 'config/read')['config']
+                assert config['cli_auth_credentials_store'] == 'ephemeral'
+                assert config['model_provider'] in routes
+                assert config['model'] is None
+                assert original not in {t['id'] for t in result('api-list', 'thread/list')['data']}
+                assert 'error' in rpc('no-official', 'thread/resume', threadId=original)
+                assert 'error' in rpc('no-official-start', 'thread/start', model=model, modelProvider='openai')
+                assert not calls
+                print('PASS: API-only startup isolated the saved account and official chat.', flush=True)
         else:
             rpc(None, 'initialized')
         assert ready.wait(6), 'Multi-provider handshake missing'
@@ -199,7 +257,8 @@ supports_websockets = false
         choices = result(2, 'model/list')['data']
         selected = [r for r in choices if r['model'].endswith(model)]
         print('Picker:', [r['displayName'] for r in selected],flush=True)
-        assert len(selected) == (3 if official else 2)
+        assert len(selected) == int(official) + 2
+        check_speed_menu(choices)
         originals = []
         for i, key in enumerate(routes):
             alias = key + '/' + model
@@ -279,19 +338,6 @@ supports_websockets = false
             assert len(calls)==7 and all(k==a for k,m in calls[4:]),calls
             print('PASS: threshold 2, one compaction and one follow-up.', flush=True)
 
-        def restart(i):
-            global p, timer
-            timer.cancel()
-            p.stdin.close()
-            p.wait(timeout=8)
-            ready.clear()
-            p = subprocess.Popen([str(Path(sys.argv[1]).resolve()), 'app-server'], cwd=tmp, env=env,
-                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
-            timer = threading.Timer(40, p.kill)
-            timer.start()
-            result(i,'initialize',clientInfo={'name':'muxwing_test','version':'1'})
-            assert ready.wait(6)
-            result(i+1,'model/list')
         # Reproduce the desktop saving B globally, then opening both an
         # official conversation and a B conversation that had switched to A.
         if desktop and official:
@@ -517,11 +563,107 @@ supports_websockets = false
                 assert restored['model']==other
                 assert result('reopen-source','thread/resume',threadId=tid)['model']==other
                 print('PASS: no draft resume -> source restored and unlocked.',flush=True)
+        if switch_modes:
+            before = len(calls)
+            official = True
+            restart(210)
+            assert (Path(tmp)/'auth.json').read_bytes() == saved_login
+            assert result('mixed-again', 'account/read', refreshToken=False) == login
+            assert result('mixed-config', 'config/read')['config']['model'] == model
+            assert result('official-again', 'thread/resume', threadId=original)['modelProvider'] == 'openai'
+            assert result('api-again', 'thread/resume', threadId=tid)['model'] == other
+            assert len(calls) == before and all(site in routes for site, _ in calls)
+            print('PASS: mixed mode restored login, model preference and both histories without sending.', flush=True)
+
+            # Same model on two sites. Select the second one in mixed mode,
+            # then reopen API-only and omit both model and provider, as the
+            # new-chat composer may do. Only B should receive this message.
+            result('select-b', 'config/batchWrite', edits=[
+                dict(keyPath='model', value=alias, mergeStrategy='replace')])
+            official = False
+            restart(220)
+            assert result('saved-b', 'config/read')['config']['model'] == b+'/'+model
+            fresh = result('api-new', 'thread/start', cwd=tmp, approvalPolicy='never', sandbox='read-only')
+            assert fresh['modelProvider'] == b and fresh['model'] == alias
+            assert len(calls) == before
+            send('api-send', fresh['thread']['id'], b, message=[dict(type='text', text='api-only-new-chat')])
+            assert calls[before:] == [(b, model)]
+            assert 'api-only-new-chat' in histories[-1] and 'marker-1' not in histories[-1]
+            assert (Path(tmp)/'auth.json').read_bytes() == saved_login
+            print('PASS: API-only new chat retained B, sent once only to B and preserved the login.', flush=True)
+        if speed:
+            assert not any(tiers), tiers
+            # The editor saves one policy per profile. Reopening the window
+            # loads A as Fast and B as Standard, with one row per model.
+            routes[a]['fastMode'] = True
+            result('pick-model', 'config/batchWrite', edits=[
+                dict(keyPath='model', value=other, mergeStrategy='replace'),
+                dict(keyPath='service_tier', value='priority', mergeStrategy='replace')])
+            restart(225, early_model=other)
+            assert result('read-model', 'config/read')['config']['model'] == other
+            config_text = (Path(tmp)/'config.toml').read_text()
+            assert 'mw_fast/' not in config_text and 'service_tier' not in config_text
+            quick = result('fresh-fast', 'thread/start', cwd=tmp, sandbox='read-only')
+            assert quick['model'] == other and quick['modelProvider'] == a
+            target = quick['thread']['id']
+            count = len(calls)
+            title = rpc('title', 'thread/start', threadSource='thread_title',
+                        ephemeral=True, model=alias, cwd=tmp)
+            assert '自动标题' in title['error']['message']
+            assert 'error' in rpc('title-turn', 'turn/start', threadId=target,
+                                  turnTrigger='thread_title', input=user)
+            assert len(calls) == count
+            send('send-fast', target, a, serviceTier=None)
+            assert tiers[-1] == 'priority', tiers
+            # A model change may echo both speed fields from the old provider.
+            send('change-to-b', target, b, model=alias, serviceTier='priority',
+                 serviceTierForTurn='priority')
+            assert tiers[-1] is None, tiers
+            settings_events.clear()
+            result('change-to-a', 'thread/settings/update', threadId=target, model=other)
+            while target not in settings_events:
+                receive(p.stdout.readline())
+            mode = settings_events[target]['collaborationMode']
+            assert mode['settings']['model'] == settings_events[target]['model'] == other
+            send('back-fast', target, a, collaborationMode=mode)
+            assert tiers[-1] == 'priority', tiers
+            restart(230, early_model=other)
+            restored = result('resume-fast', 'thread/resume', threadId=target, model=alias)
+            assert restored['model'] == restored['collaborationMode']['settings']['model'] == other
+            send('restored-fast', target, a, collaborationMode=restored['collaborationMode'])
+            assert tiers[-1] == 'priority', tiers
+            routes[a]['fastMode'] = False
+            restart(235, early_model=other)
+            result('resume-standard', 'thread/resume', threadId=target)
+            send('send-standard', target, a, serviceTier='priority', serviceTierForTurn='priority')
+            assert tiers[-1] is None, tiers
+            assert not (Path(tmp)/'muxwing-compact'/'fast-models.json').exists()
+            assert all('mw_fast/' not in f.read_text() for f in (Path(tmp)/'sessions').rglob('*.jsonl'))
+            print('PASS: profile Fast/Standard, one model row, same-name routing, resume and stale speed overrides.', flush=True)
         saved = routes.pop(a)
         restart(80)
         assert 'error' in rpc(82,'thread/resume',threadId=tid,path=rollout,model=alias)
         assert 'error' in rpc(83,'turn/start',threadId=tid,model=alias,input=user)
         print('PASS: unavailable destination blocked without fallback.')
+        if speed and not official:
+            # With B as the only possible destination a title is safe, but
+            # must use Standard while the profile's normal chat uses Fast.
+            routes[b]['fastMode'] = True
+            restart(240)
+            result('only-b', 'config/batchWrite', edits=[
+                dict(keyPath='model', value=alias, mergeStrategy='replace')])
+            count = len(calls)
+            title = result('single-title', 'thread/start', threadSource='thread_title',
+                           ephemeral=True, model=alias, cwd=tmp)
+            assert title['model'] == alias and title['thread']['model'] == alias
+            send('single-title-turn', title['thread']['id'], b, model=alias,
+                 serviceTier='priority', serviceTierForTurn='priority')
+            assert calls[count:] == [(b, model)] and tiers[-1] is None
+            assert result('after-title', 'config/read')['config']['model'] == alias
+            chat = result('single-chat', 'thread/start', cwd=tmp)
+            send('single-chat-turn', chat['thread']['id'], b)
+            assert tiers[count:] == [None, 'priority']
+            print('PASS: single-site title on Standard, normal chat uses profile Fast.')
     finally:
         timer.cancel()
         p.stdin.close()

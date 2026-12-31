@@ -79,7 +79,7 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('窄窗搜索支持方向键、回车切换运行中的窗口、Esc 取消', (t) async {
+  testWidgets('窄窗首页隐藏快捷切换按钮，快捷键仍可打开、切换和取消', (t) async {
     t.view.devicePixelRatio = 1;
     t.view.physicalSize = const Size(516, 452);
     addTearDown(t.view.resetDevicePixelRatio);
@@ -104,13 +104,19 @@ void main() {
       }, fixedStage: true),
     );
     await t.pumpAndSettle();
-    final modifier = Platform.isMacOS
-        ? LogicalKeyboardKey.metaLeft
-        : LogicalKeyboardKey.controlLeft;
-    await t.sendKeyDownEvent(modifier);
-    await t.sendKeyEvent(LogicalKeyboardKey.keyK);
-    await t.sendKeyUpEvent(modifier);
-    await t.pumpAndSettle();
+    expect(find.byTooltip('快捷切换'), findsNothing);
+    expect(find.byTooltip('设置'), findsOneWidget);
+    Future<void> openSwitcher() async {
+      final modifier = Platform.isMacOS
+          ? LogicalKeyboardKey.metaLeft
+          : LogicalKeyboardKey.controlLeft;
+      await t.sendKeyDownEvent(modifier);
+      await t.sendKeyEvent(LogicalKeyboardKey.keyK);
+      await t.sendKeyUpEvent(modifier);
+      await t.pumpAndSettle();
+    }
+
+    await openSwitcher();
     final search = find.descendant(
       of: find.byType(Dialog),
       matching: find.byType(TextField),
@@ -126,8 +132,8 @@ void main() {
     await t.testTextInput.receiveAction(TextInputAction.done);
     await t.pumpAndSettle();
     expect(launched, [profiles.last.id]);
-    await t.tap(find.byTooltip('快捷切换'));
-    await t.pumpAndSettle();
+    await openSwitcher();
+    expect(search, findsOneWidget);
     await t.sendKeyEvent(LogicalKeyboardKey.escape);
     await t.pumpAndSettle();
     expect(search, findsNothing);

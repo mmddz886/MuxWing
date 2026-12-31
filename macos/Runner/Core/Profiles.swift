@@ -21,6 +21,7 @@ struct Profile: Identifiable, Codable, Equatable {
     var endpoint = ""
     var model = ""
     var responses = true
+    var fastMode = false
     var keyID: UUID?
     var revision = UUID()
     var icon: String? = nil
@@ -97,6 +98,26 @@ struct Profile: Identifiable, Codable, Equatable {
             throw Failure("请输入有效的 API Key，密钥中不能含空格或换行。")
         }
         return key
+    }
+}
+
+extension Profile {
+    enum CodingKeys: String, CodingKey {
+        case id, name, endpoint, model, responses, fastMode, keyID, revision, icon, compact
+    }
+
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(UUID.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        endpoint = try values.decode(String.self, forKey: .endpoint)
+        model = try values.decode(String.self, forKey: .model)
+        responses = try values.decode(Bool.self, forKey: .responses)
+        fastMode = try values.decodeIfPresent(Bool.self, forKey: .fastMode) ?? false
+        keyID = try values.decodeIfPresent(UUID.self, forKey: .keyID)
+        revision = try values.decode(UUID.self, forKey: .revision)
+        icon = try values.decodeIfPresent(String.self, forKey: .icon)
+        compact = try values.decodeIfPresent(CompactOptions.self, forKey: .compact)
     }
 }
 
@@ -300,7 +321,7 @@ final class ProfileStore {
             try vault.add(Profile.validKey(entered), for: p)
         }
         if old?.endpoint != p.endpoint || old?.keyID != p.keyID || old?.responses != p.responses
-            || old?.model != p.model || old?.compact != p.compact
+            || old?.model != p.model || old?.compact != p.compact || old?.fastMode != p.fastMode
         {
             p.revision = UUID()
         }

@@ -343,6 +343,11 @@ final class ChatBridge: @unchecked Sendable {
                     return
                 }
                 guard (200...299).contains(status), let body else {
+                    if codec.requestedFast, [400, 403, 422].contains(status), let body,
+                       ChatCodec.rejectsFast(body) {
+                        self.fail(peer, status, "服务商不接受当前快速模式。请在 MuxWing 编辑此 API 配置，关闭「快速模式」并保存，重开对应窗口后手动重试。")
+                        return
+                    }
                     let detail = (300...399).contains(status) ? "已拒绝重定向，请填写最终地址。" : "请检查模型、密钥、配额和端点。"
                     self.fail(peer, (400...599).contains(status) ? status : 502, "上游返回 HTTP \(status)。" + detail)
                     return
@@ -433,12 +438,29 @@ private final class ChatCodec: @unchecked Sendable {
         if hasImage { return parts }
         return parts.compactMap { $0["text"] as? String }.joined(separator: "\n")
     }
+    private(set) var requestedFast = false
+    static func rejectsFast(_ data: Data) -> Bool {
+        guard data.count <= 16384,
+              let json = try? JSONSerialization.jsonObject(with: data) as? Object else { return false }
+        let error = json["error"] as? Object ?? json
+        if error["param"] as? String == "service_tier", let code = error["code"] as? String,
+           ["unsupported_parameter", "unsupported_value", "invalid_value", "invalid_parameter", "unknown_parameter"].contains(code) {
+            return true
+        }
+        guard let message = (error["message"] as? String)?.lowercased(),
+              message.contains("service_tier") || message.contains("service tier") else { return false }
+        return ["unsupported", "not supported", "does not support", "not available", "not allowed",
+                "unknown parameter", "unrecognized", "invalid value", "不支持", "不允许", "不可用"]
+            .contains { message.contains($0) }
+    }
     func encodeRequest(_ data: Data) throws -> Data {
         guard let r = try JSONSerialization.jsonObject(with: data) as? Object,
             let model = r["model"] as? String, !model.isEmpty, r["previous_response_id"] as? String == nil
         else { throw invalid }
         self.model = model
         var params: Object = ["model": model, "stream": false]
+        requestedFast = r["service_tier"] as? String == "priority"
+        if requestedFast { params["service_tier"] = "priority" }
         let defs = tools(r["tools"] as? [Object] ?? [])
         if !defs.isEmpty {
             params["tools"] = defs

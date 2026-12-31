@@ -424,6 +424,7 @@ void main() {
       'MUXWING_PROVIDER_API_KEY': 'demo',
       'MUXWING_TOKEN': 'internal',
       'MUXWING_COMPACT_RUN': 'run',
+      'MUXWING_SPEED_PROVIDER': 'mw_aaaaaaaaaaaaaaaaaaaaaaaa',
       'MUXWING_STOCK_CLI': 'cli',
       'CODEX_HOME': 'home',
     };

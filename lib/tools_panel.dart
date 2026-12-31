@@ -523,9 +523,11 @@ extension _ToolsPanel on _HomeState {
         revision: uuid(),
         model: p.model,
         compact: p.compact,
+        fastMode: p.fastMode,
       );
       icon = p.icon;
       responses = p.responses;
+      fastMode = p.fastMode;
       url.text = p.url;
       name.text = '${p.name} 副本';
     });
