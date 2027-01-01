@@ -248,7 +248,10 @@ struct LastEndpoint: Codable {
             if let options = p.compact, let compactRun {
                 overrides["MUXWING_COMPACT_RUN"] = compactRun
                 overrides["MUXWING_COMPACT_LIMIT"] = String(options.threshold)
+                overrides["MUXWING_COMPACT_MODE"] = options.mode ?? "count"
+                overrides["MUXWING_COMPACT_PERCENT"] = String(options.percent ?? 80)
                 overrides["MUXWING_COMPACT_RESUME"] = options.resume ? "1" : "0"
+                overrides["MUXWING_COMPACT_MID_TASK"] = options.midTaskEnabled ? "1" : "0"
             }
             if let speedProvider, shared == nil {
                 overrides["MUXWING_SPEED_PROVIDER"] = speedProvider

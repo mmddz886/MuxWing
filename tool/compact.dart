@@ -207,7 +207,8 @@ Future<void> run(List<String> args) async {
     return direct();
   }
   late final Directory root;
-  late final status = File('${root.path}${sep}status.json');
+  final instance = nonce();
+  File? status;
   File file(String t) => compactFile(root, '$t.json');
   try {
     root = compactDirectory(home);
@@ -273,7 +274,7 @@ Future<void> run(List<String> args) async {
               text,
             )
           : null,
-      compacting: (id) => engine.plans.containsKey(id),
+      compacting: (id) => engine.busy(id),
     );
     gateway = await ThreadGateway.start(router);
     for (final id in routes.keys) {
@@ -316,6 +317,13 @@ Future<void> run(List<String> args) async {
   final resume = router == null
       ? env['MUXWING_COMPACT_RESUME'] == '1'
       : router.routes.values.any((r) => r['compact']?['resume'] == true);
+  final midTask = router == null
+      ? env['MUXWING_COMPACT_MID_TASK'] == null
+            ? resume
+            : env['MUXWING_COMPACT_MID_TASK'] == '1'
+      : router.routes.values.any(
+          (r) => (r['compact']?['midTask'] ?? r['compact']?['resume']) == true,
+        );
   final options = [
     ...args,
     ...custom,
@@ -341,11 +349,17 @@ Future<void> run(List<String> args) async {
   bool stopped = false;
   Timer? pending;
   void publish() {
-    if (!enabled) return;
+    if (!enabled || run == null) return;
     pending?.cancel();
     pending = null;
     try {
-      atomicWrite(status, {
+      status = File(
+        '${statusDirectory(root, run, create: true).path}$sep$instance.json',
+      );
+      for (final entry in engine.counters.entries) {
+        engine.checkProvider(entry.key, entry.value);
+      }
+      atomicWrite(status!, {
         'run': run,
         'ready': engine.ready && !stopped,
         'updated': DateTime.now().millisecondsSinceEpoch,
@@ -359,24 +373,51 @@ Future<void> run(List<String> args) async {
                   'threshold': engine.limitFor(e.key),
                   'provider': router?.bindings[e.key],
                 },
-                'updated': e.value.updated,
+                'updated': e.value.eventTime > e.value.updated
+                    ? e.value.eventTime
+                    : e.value.updated,
+                'countUpdated': e.value.updated,
+                'mode': engine.modeFor(e.key),
+                'percent': engine.percentFor(e.key),
+                'resume': engine.resumeFor(e.key),
+                'midTask': engine.midTaskFor(e.key),
+                'source': e.value.source,
+                'trigger': e.value.trigger,
+                'pendingTrigger': engine.plans[e.key]?.trigger,
+                'used': e.value.used,
+                'window': e.value.window,
+                if (engine.errors.contains(e.key))
+                  'reason': engine.reasons[e.key],
                 'count': e.value.count,
                 'compactions': e.value.total,
-                'phase': engine.plans.containsKey(e.key)
+                'phase': engine.turnLimited.contains(e.key)
+                    ? 'limit'
+                    : engine.plans.containsKey(e.key)
                     ? 'compacting'
                     : engine.errors.contains(e.key)
                     ? 'error'
+                    : engine.awaitingContinuation.contains(e.key)
+                    ? 'paused'
+                    : engine.restoring.containsKey(e.key)
+                    ? 'restoring'
+                    : e.value.missingHooks
+                    ? 'unavailable'
+                    : e.value.uncertain
+                    ? 'uncertain'
                     : 'idle',
               },
         },
       });
+    } on FormatException {
+      stderr.writeln('Invalid compact run.');
     } on FileSystemException {
       stderr.writeln('Cannot write compact status.');
     }
   }
 
   void save(String tid, Counter c) {
-    c.updated = DateTime.now().millisecondsSinceEpoch;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    c.updated = now > c.updated ? now : c.updated + 1;
     try {
       atomicWrite(file(tid), c.data);
     } on FileSystemException {
@@ -387,7 +428,6 @@ Future<void> run(List<String> args) async {
   void restore(String tid, String path) {
     final c = engine.get(tid);
     if (c.restored) return;
-    c.restored = true;
     final source = File(path);
     try {
       if (!path.endsWith('$tid.jsonl') ||
@@ -401,7 +441,13 @@ Future<void> run(List<String> args) async {
       return;
     }
     // Read historical metadata incrementally. A late scan cannot overwrite live counts.
+    c.restored = true;
     final stamp = c.updated;
+    bool current() =>
+        !stopped &&
+        identical(engine.counters[tid], c) &&
+        engine.restoring.containsKey(tid);
+    engine.restoring[tid] = clock.elapsedMilliseconds;
     unawaited(() async {
       final history = Counter({});
       bool known = false;
@@ -411,7 +457,9 @@ Future<void> run(List<String> args) async {
                 .openRead()
                 .transform(utf8.decoder)
                 .transform(const LineSplitter())) {
-          if (c.updated != stamp || stopped) return;
+          if (!current() || c.updated != stamp) {
+            return;
+          }
           try {
             final row = jsonDecode(line);
             if (row['type'] == 'compacted') {
@@ -423,12 +471,17 @@ Future<void> run(List<String> args) async {
             }
           } catch (_) {}
         }
-        if (!known ||
+        if (!current() ||
+            !known ||
             c.updated != stamp ||
-            stopped ||
             history.total < c.total ||
             (history.total == c.total && history.count < c.count)) {
           return;
+        }
+        if (history.total > c.total) {
+          c.source = null;
+          c.trigger = null;
+          c.clearUsage();
         }
         c.count = history.count;
         c.total = history.total;
@@ -437,18 +490,29 @@ Future<void> run(List<String> args) async {
           ..addAll(history.seen);
         save(tid, c);
         publish();
-      } catch (_) {}
+      } catch (_) {
+        if (current()) engine.restored(tid, degraded: true);
+      } finally {
+        if (current()) engine.restored(tid);
+      }
     }());
   }
 
   engine = CompactEngine(
     enabled: enabled,
     policy: router?.options,
+    provider: (t) => router?.bindings[t],
     server: (m) => write(p.stdin, m),
     client: router?.fromServer ?? toDesktop,
     command: command,
     threshold: limit,
+    mode: env['MUXWING_COMPACT_MODE'] ?? 'count',
+    percent: (int.tryParse(env['MUXWING_COMPACT_PERCENT'] ?? '') ?? 80).clamp(
+      1,
+      95,
+    ),
     resume: resume,
+    midTask: midTask,
     clock: () => clock.elapsedMilliseconds,
     load: (t) => Counter(readObject(file(t))),
     save: save,
@@ -522,6 +586,12 @@ Future<void> run(List<String> args) async {
   heartbeat?.cancel();
   timeout?.cancel();
   publish();
+  try {
+    status?.deleteSync();
+    status?.parent.deleteSync();
+  } on FileSystemException {
+    // Other instances can still be active in this run.
+  }
   unawaited(incoming.cancel());
   await listener?.close();
   await gateway?.stop();

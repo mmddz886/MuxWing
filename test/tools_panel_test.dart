@@ -51,11 +51,15 @@ Future<void> drag(
 
 void main() {
   final original = sample('开发');
-  testWidgets('工具菜单在按钮下方居中，重复点击、Esc 和点击外部均可关闭', (t) async {
-    t.view.devicePixelRatio = 2;
-    t.view.physicalSize = const Size(1032, 1168);
-    addTearDown(t.view.resetPhysicalSize);
+  testWidgets('窄窗放大字体时，设置下拉可切换五个工具并返回设置', (t) async {
+    t.view.devicePixelRatio = 1.25;
+    t.view.physicalSize = const Size(645, 565);
     addTearDown(t.view.resetDevicePixelRatio);
+    addTearDown(t.view.resetPhysicalSize);
+    t.platformDispatcher.textScaleFactorTestValue = 1.25;
+    t.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    addTearDown(t.platformDispatcher.clearPlatformBrightnessTestValue);
     await t.pumpWidget(
       MuxWing((m, a) async {
         if (m == 'load') {
@@ -68,46 +72,26 @@ void main() {
       }, fixedStage: true),
     );
     await t.pumpAndSettle();
-    final trigger = find.byTooltip('配置工具');
-    final items = find.byType(MenuItemButton);
-    Future<void> toggle() async {
-      await t.tap(trigger);
-      await t.pumpAndSettle();
+    const entries = ['配置分组', '连接检测', '生成测速', '用量统计', '备份与恢复'];
+    for (final name in entries) {
+      expect(find.text(name), findsNothing);
     }
-
-    expect(trigger, findsNothing);
-    expect(find.text('新增配置'), findsNothing);
-    await openSettings(t);
-    final button = t.getRect(trigger);
-    await toggle();
-    expect(items, findsNWidgets(5));
-    expect(t.getTopLeft(items.first).dy, greaterThan(button.bottom));
-    expect(t.getCenter(items.first).dx, closeTo(button.center.dx, 1));
-    expect(t.getRect(trigger), button);
-    await toggle();
-    expect(items, findsNothing);
-    await toggle();
-    await t.sendKeyEvent(LogicalKeyboardKey.escape);
-    await t.pumpAndSettle();
-    expect(items, findsNothing);
-    await toggle();
-    await t.tap(find.text('新增配置'));
-    await t.pumpAndSettle();
-    expect(items, findsNothing);
-    expect(find.byTooltip('关闭面板'), findsOneWidget);
-    expect(find.text('API 端点'), findsNothing);
-    await t.tap(find.text('新增配置'));
-    await t.pumpAndSettle();
-    expect(find.text('API 端点'), findsOneWidget);
-    await t.tap(find.byTooltip('返回设置'));
-    await t.pumpAndSettle();
-    await toggle();
-    await t.tap(find.text('配置分组'));
-    await t.pumpAndSettle();
-    await t.tap(find.byTooltip('返回设置'));
-    await t.pumpAndSettle();
-    expect(trigger, findsOneWidget);
-    expect(find.text('新增配置'), findsOneWidget);
+    await openSettings(t, page: 'profiles');
+    expect(find.text('新增配置').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('配置工具'), findsNothing);
+    expect(find.byType(MenuAnchor), findsNothing);
+    final location = find.byKey(const ValueKey('settings-location'));
+    expect(location, findsOneWidget);
+    for (final name in entries) {
+      await openSettingsTool(t, name);
+      expect(location, findsOneWidget);
+      expect(find.text(name), findsNWidgets(2));
+      expect(find.text('官方订阅'), findsNothing);
+      await t.sendKeyEvent(LogicalKeyboardKey.escape);
+      await t.pumpAndSettle();
+      expect(find.text('新增配置'), findsOneWidget);
+    }
+    expect(t.takeException(), isNull);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -217,10 +201,8 @@ void main() {
     expect(find.byTooltip('打开开发4'), findsOneWidget);
     expect(find.byTooltip('打开开发5'), findsOneWidget);
     expect(file.readAsBytesSync(), before);
-    await openToolsMenu(t);
-    await t.tap(find.text('配置分组'));
-    await t.pumpAndSettle();
-    expect(find.text('配置分组'), findsOneWidget);
+    await openSettingsTool(t, '配置分组');
+    expect(find.text('配置分组'), findsNWidgets(2));
     await t.pumpWidget(const SizedBox());
   }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
 
@@ -261,8 +243,7 @@ void main() {
     for (final s in ['全部', '收藏', '已停用', '未分组']) {
       expect(find.text(s), findsNothing);
     }
-    await openToolsMenu(t);
-    await tap(find.text('配置分组'));
+    await openSettingsTool(t, '配置分组');
     await tap(find.text('新建分组'));
     final input = find.descendant(
       of: find.byType(TextFormField),
@@ -278,21 +259,28 @@ void main() {
     expect(t.widget<TextField>(input).decoration!.suffixText, '3/40');
     await save('  项目  ');
     expect((Organizer()..load(root)).names, ['项目']);
-    expect(find.text('全部'), findsOneWidget);
+    expect(find.text('全部'), findsNothing);
     expect(find.text('拖动配置到这里'), findsOneWidget);
+    await tap(find.text('返回主页'));
+    expect(find.text('全部'), findsOneWidget);
+    await openSettingsTool(t, '配置分组');
     await tap(find.text('新建分组'));
     await t.enterText(find.byType(TextFormField), '项目');
     await t.pumpAndSettle();
     expect(find.text('已有同名分组。'), findsOneWidget);
     await tap(find.text('取消'));
+    await tap(find.text('返回主页'));
     await tap(find.text('项目'));
     expect(find.text('没有匹配的配置'), findsOneWidget);
     expect(find.byType(Checkbox), findsNothing);
     expect(find.text('移动到分组'), findsNothing);
+    await openSettingsTool(t, '配置分组');
     await drag(t, groupRow('开发'), find.text('拖动配置到这里'));
     await drag(t, groupRow('个人'), groupRow('开发'), dy: 8);
+    await tap(find.text('返回主页'));
     expect(find.byTooltip('打开开发'), findsOneWidget);
     expect(find.byTooltip('打开写作'), findsNothing);
+    await openSettingsTool(t, '配置分组');
     await tap(find.byTooltip('重命名分组'));
     expect(t.widget<TextField>(input).decoration!.suffixText, '2/40');
     await save('工作');
@@ -303,7 +291,7 @@ void main() {
     expect(find.byTooltip('打开写作'), findsNothing);
     await tap(find.byTooltip('删除分组'));
     await tap(find.text('取消'));
-    expect(find.text('工作'), findsOneWidget);
+    expect(find.text('工作  ·  2'), findsOneWidget);
     await tap(find.byTooltip('删除分组'));
     await tap(find.text('删除分组'));
     org.load(root);
@@ -311,6 +299,10 @@ void main() {
     expect(find.text('全部'), findsNothing);
     for (final p in list) {
       expect(org[p.id].group, isEmpty);
+      expect(groupRow(p.name), findsOneWidget);
+    }
+    await tap(find.text('返回主页'));
+    for (final p in list) {
       expect(find.byTooltip('打开${p.name}'), findsOneWidget);
     }
     expect(find.text('工作'), findsNothing);
@@ -344,16 +336,14 @@ void main() {
       }, fixedStage: true),
     );
     await t.pumpAndSettle();
-    await openToolsMenu(t);
-    await t.tap(find.text('配置分组'));
-    await t.pumpAndSettle();
+    await openSettingsTool(t, '配置分组');
     final restored = Organizer();
     await drag(t, find.text('办公  ·  2'), find.text('个人  ·  1'));
     restored.load(root);
     expect(restored.names, ['个人', '办公']);
     expect(
-      t.getCenter(find.text('个人')).dx,
-      lessThan(t.getCenter(find.text('办公')).dx),
+      t.getCenter(find.text('个人  ·  1')).dy,
+      lessThan(t.getCenter(find.text('办公  ·  2')).dy),
     );
     await drag(t, groupRow('开发'), groupRow('写作'), dy: 8);
     expect(restored.orderedProfiles(root, list), [list[1], original, list[2]]);
@@ -407,9 +397,7 @@ void main() {
       }, fixedStage: true),
     );
     await t.pumpAndSettle();
-    await openToolsMenu(t);
-    await t.tap(find.text('配置分组'));
-    await t.pumpAndSettle();
+    await openSettingsTool(t, '配置分组');
     final start = t.getCenter(groupRow('配置0'));
     final scroll = find
         .ancestor(of: groupRow('配置0'), matching: find.byType(CustomScrollView))
@@ -456,9 +444,7 @@ void main() {
       }, fixedStage: true),
     );
     await t.pumpAndSettle();
-    await openToolsMenu(t);
-    await t.tap(find.text('备份与恢复'));
-    await t.pumpAndSettle();
+    await openSettingsTool(t, '备份与恢复');
     final boxes = find.byType(Checkbox);
     expect(boxes.hitTestable(), findsNWidgets(4));
     final column = t.getCenter(boxes.first).dx;
@@ -519,9 +505,7 @@ void main() {
       }),
     );
     await t.pumpAndSettle();
-    await openToolsMenu(t);
-    await t.tap(find.text('备份与恢复'));
-    await t.pumpAndSettle();
+    await openSettingsTool(t, '备份与恢复');
     await t.runAsync(() async {
       await t.tap(find.text('查看上次导入前的配置'));
       for (var i = 0; i < 100 && find.text('恢复预览').evaluate().isEmpty; i++) {
@@ -578,31 +562,35 @@ void main() {
       }),
     );
     await t.pumpAndSettle();
-    for (final name in ['配置分组', '备份与恢复', 'API 健康监测', 'API 测速', '用量统计']) {
-      await openToolsMenu(t);
-      await t.tap(find.text(name).last);
-      if (name == '用量统计') {
-        await t.pump();
-        await t.pump(const Duration(milliseconds: 400));
-        await t.pump(const Duration(milliseconds: 400));
-      } else {
-        await t.pumpAndSettle();
-      }
-      expect(find.text(name), findsOneWidget);
+    await openSettings(t);
+    final navigation = find.byKey(const ValueKey('settings-navigation-pane'));
+    for (final name in ['配置分组', '备份与恢复', '连接检测', '生成测速', '用量统计']) {
+      await openSettingsTool(t, name);
+      expect(find.text(name), findsNWidgets(2));
+      expect(navigation, findsOneWidget);
+      expect(find.text('设置'), findsOneWidget);
       if (name == '配置分组') {
         expect(find.byTooltip('取消收藏'), findsNothing);
         expect(find.byTooltip('启用开发'), findsNothing);
         expect(find.byTooltip('已停用'), findsNothing);
         expect(find.byIcon(Icons.star_rounded), findsNothing);
-        await t.tap(find.text('项目'));
-        await t.pumpAndSettle();
-        expect(find.byTooltip('打开测试1'), findsNothing);
-        expect(find.byTooltip('打开开发'), findsOneWidget);
+        expect(groupRow('开发'), findsOneWidget);
+        expect(find.text('项目  ·  1'), findsOneWidget);
+        expect(find.byTooltip('打开开发'), findsNothing);
       }
       expect(t.takeException(), isNull);
-      await t.tap(find.byTooltip('关闭面板').last);
+      await t.tap(find.byTooltip('返回设置'));
       await t.pumpAndSettle();
+      expect(navigation, findsOneWidget);
+      expect(find.byTooltip('返回设置'), findsNothing);
     }
+    await t.tap(find.text('返回主页'));
+    await t.pumpAndSettle();
+    await t.tap(find.text('项目'));
+    await t.pumpAndSettle();
+    expect(find.byTooltip('打开开发'), findsOneWidget);
+    expect(find.byTooltip('打开测试1'), findsNothing);
+    expect(navigation, findsNothing);
     await t.pumpWidget(const SizedBox());
   });
 }

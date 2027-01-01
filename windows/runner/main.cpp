@@ -40,7 +40,8 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
 
   FlutterWindow window(project);
   Win32Window::Point origin(10, 10);
-  Win32Window::Size size(532, 623);
+  // PanelMotion applies the precise client size and monitor bounds before show.
+  Win32Window::Size size(929, 623);
   if (!window.Create(title, origin, size)) {
     return EXIT_FAILURE;
   }

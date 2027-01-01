@@ -226,6 +226,9 @@ class WindowsHost {
           p.fastMode != old?.fastMode ||
           p.compact?.threshold != old?.compact?.threshold ||
           p.compact?.resume != old?.compact?.resume ||
+          p.compact?.midTaskEnabled != old?.compact?.midTaskEnabled ||
+          p.compact?.mode != old?.compact?.mode ||
+          p.compact?.percent != old?.compact?.percent ||
           p.url != old?.url;
       p = Profile.from({
         ...p.toJson(),
@@ -606,7 +609,9 @@ foreach ($file in $paths) {
     if (options != null && (options.threshold < 2 || options.threshold > 95)) {
       throw '压缩阈值应为 2 到 95。';
     }
-    final speed = !shared && p != null ? args['speedProvider'] as String? : null;
+    final speed = !shared && p != null
+        ? args['speedProvider'] as String?
+        : null;
     if (options != null || speed != null) {
       final stock = stockCli(exe);
       final helper = path.join(
@@ -626,7 +631,10 @@ foreach ($file in $paths) {
         if (options != null) ...{
           'MUXWING_COMPACT_RUN': shared ? p!.revision : uuid(),
           'MUXWING_COMPACT_LIMIT': options.threshold.toString(),
+          'MUXWING_COMPACT_MODE': options.mode.name,
+          'MUXWING_COMPACT_PERCENT': options.percent.toString(),
           'MUXWING_COMPACT_RESUME': options.resume ? '1' : '0',
+          'MUXWING_COMPACT_MID_TASK': options.midTaskEnabled ? '1' : '0',
         },
         if (shared) ...{
           'MUXWING_TOKEN': args['token'],
@@ -733,6 +741,7 @@ supports_websockets = false
   }
 
   Future<dynamic> call(String method, Json a) async {
+    if (method == 'diagnosticsRoot') return root;
     final id = a['id'] as String? ?? '';
     if ([
       'panel',
@@ -740,7 +749,6 @@ supports_websockets = false
       'reveal',
       'exit',
       'login',
-      'hotkey',
       'openRelease',
       'appearance',
     ].contains(method)) {

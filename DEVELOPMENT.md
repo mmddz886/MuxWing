@@ -6,18 +6,30 @@
 
 推荐使用 Flutter 3.44.9 / Dart 3.12.2。进入本目录运行命令。两个脚本都会执行依赖解析、Dart 静态检查和 Flutter 测试。
 
+所有新应用和安装包统一输出到项目根目录 `dist/`，每次更新对应平台的固定文件名：
+
+| 平台 | 固定交付位置 |
+| --- | --- |
+| macOS 应用 | `dist/MuxWing.app` |
+| macOS 安装包／压缩包 | `dist/MuxWing-macOS.dmg`、`dist/MuxWing-macOS.zip` |
+| Windows 安装包／压缩包 | `dist/MuxWing-Windows-x64-Setup.exe`、`dist/MuxWing-Windows-x64.zip` |
+
+`build/` 保留编译中间文件和隔离预览，不作为交付位置。仅更新 macOS 应用时，在 `flutter build macos --release` 成功后运行 `bash packaging/macos/package.sh --app-only`；不带参数则同步生成 DMG 和 ZIP。仅更新应用不会重新生成已有安装包，交付时注明本次生成的格式。
+
 ### macOS
 
-使用 macOS 14 及以上系统、Xcode 和 Python 3.12，执行 `bash build_macos.sh`。脚本会在临时目录中验证配置读取、密钥回滚和并发写入保护。脚本会在 `build/dmg-venv` 中安装固定版本的 dmgbuild，生成带有拖放布局的 `dist/MuxWing-macOS.dmg`，再以只读方式挂载，校验应用签名、压缩助手和「应用程序」链接。同一份应用还会打包为 `dist/MuxWing-macOS.zip`，解压后验证签名并与原应用逐文件比较。使用本地临时签名，未公证。构建完成后可执行以下命令打开隔离预览，运行前请先完全退出 MuxWing。
+使用 macOS 14 及以上系统、Xcode 和 Python 3.12，执行 `bash build_macos.sh`。脚本会在临时目录中验证配置读取、密钥回滚和并发写入保护，将验证后的应用完整替换到 `dist/MuxWing.app`，避免合并旧应用时残留已删除文件。脚本会在 `build/dmg-venv` 中安装固定版本的 dmgbuild，生成带有拖放布局的 `dist/MuxWing-macOS.dmg`，再以只读方式挂载，校验应用签名、压缩助手和「应用程序」链接。同一份应用还会打包为 `dist/MuxWing-macOS.zip`，解压后验证签名并与原应用逐文件比较。使用本地临时签名，未公证。构建完成后可执行以下命令打开隔离预览，运行前请先完全退出 MuxWing。
 
 ```sh
-open -n "build/macos/Build/Products/Release/MuxWing.app" --args --preview
+open -n "dist/MuxWing.app" --args --preview
 ```
 
-macOS 支持拖动窗口边缘调整尺寸、系统缩放和全屏。手动调整宽度或全屏后，侧栏在窗口内开合，宽度不足 795 点时切换为单栏。默认紧凑窗口保留 Swift 侧栏动画，左栏宽 516 点，侧栏宽 397 点，完整展开和收起的目标时长分别为 255 和 205 毫秒。开启系统“减弱动态效果”后直接切换。要检查动画，可以在终端运行以下命令，再按 ⌘N、按 Esc 或在收起途中点击“导入聊天”。这个预览会额外创建三条临时图片配置，方便检查连续点击和状态刷新时图标是否稳定。首次展开期间连续点击“新增配置”只会触发一次展开。按 Esc 可以立即反向收起。预览日志中的 prepare 表示表单提交首帧所需的时间，motion 表示窗口动画耗时，maxGap 表示相邻窗口更新的最长间隔，focusFrame 表示请求输入焦点到下一帧提交的时间。以上时间单位为毫秒。stage 是 Flutter 视图宽度，widths 是逐次采样的窗口宽度。
+macOS 默认窗口宽 913 点、高 612 点，其中标题栏高 28 点，Flutter 内容区高 584 点。最小尺寸为 640 × 480 点；屏幕可用空间不足时按可用区域收敛。支持拖动窗口边缘、系统缩放与全屏。主页和设置在当前窗口内切换，不再由原生侧栏展开与收起改变窗口宽度。主页在宽度不足 760 点时切换为「启动入口 / 聚合模型」分页，设置在不足 700 点时将左侧导航改为顶部下拉。
+
+隔离预览可通过以下命令打开；`--trace-motion` 仍可用于检查首次表单准备和焦点提交，不再用于验收旧版窗口宽度动画。
 
 ```sh
-"build/macos/Build/Products/Release/MuxWing.app/Contents/MacOS/MuxWing" --preview --trace-motion
+"dist/MuxWing.app/Contents/MacOS/MuxWing" --preview --trace-motion
 ```
 
 ### Windows x64
@@ -26,14 +38,14 @@ macOS 支持拖动窗口边缘调整尺寸、系统缩放和全屏。手动调�
 
 安装版使用固定的 AppId，安装到 `%LOCALAPPDATA%\Programs\MuxWing`，与用户数据目录分开。安装或卸载前请等任务完成，退出正在使用压缩助手的客户端，再从托盘退出 MuxWing。安装程序检查主程序和隔离预览的运行锁，不强制结束进程。卸载移除已安装的文件、快捷方式和指向该安装目录的登录启动项，保留用户数据。
 
-#### Windows 侧栏动画验收
+#### Windows 工作区布局验收
 
-构建完成后双击工程目录里的 `preview_windows.cmd`。该脚本会运行刚构建的 Release 版本，使用临时配置目录和独立的预览窗口，不会启动真实客户端。也可以从已解压的发布目录运行 `MuxWing.exe --preview --trace-motion`。正常启动不显示性能读数。
+构建完成后双击工程目录里的 `preview_windows.cmd`。该脚本会运行刚构建的 Release 版本，使用临时配置目录和独立的预览窗口，不会启动真实客户端。也可以从已解压的发布目录运行 `MuxWing.exe --preview`。Windows 默认 Flutter 内容区为 913 × 584 个逻辑像素，最小为 640 × 452，并计入当前 DPI 下的原生边框。
 
-1. 首次连续按四次 ⌘N 或 Ctrl+N。左侧列表应保持原位，侧栏只展开一次，名称输入框在展开完成后获得焦点。按 Esc 收回。
-2. 展开一半时按 Esc，再立即点“导入聊天”。窗口应从当前宽度平滑反向，最后停在导入面板。
-3. 拖到屏幕右侧再开合，确认窗口边缘稳定，收起后回到原位。若有不同缩放比例的显示器，跨屏拖动后再试一次。可用宽度不足时窗口会向左展开或移动内容以优先显示右侧表单。可用宽度不足 516 个逻辑像素时改用单栏。
-4. 预览窗口左栏底部显示最近一次动画用时和最长窗口更新间隔。完整展开目标约 255 ms，收起约 205 ms，反向操作按剩余距离缩短。间隔是应用更新窗口的时间差，屏幕实际呈现还受系统合成器、显卡和负载影响。关闭 Windows 的动画效果后，面板应直接切换。
+1. 启动后左侧显示启动入口、右侧显示聚合模型。点击齿轮后整页切换，左侧设置导航与右侧详情保持在同一窗口内，窗口位置和宽度不变。
+2. 从「API 配置」新增或编辑配置，再切换分类、按 Esc 或返回主页，检查未保存草稿的确认提示。
+3. 拖动窗口尺寸、贴边、跨不同缩放比例的显示器和最大化，确认内容铺满客户区，主页分页与设置下拉在较窄窗口可用。
+4. 在「诊断与日志」分别取消和确认导出，检查提示、JSON 内容和脱敏；在磁盘日志不可用时检查内存导出仍可完成。
 5. 测试结束后，从预览窗口的托盘菜单选择退出。直接关闭窗口会保留托盘进程。
 
 也可以在 GitHub 仓库的 Actions 页面选择 Windows release，点击 Run workflow 手动打包。构建完成后可从 Artifacts 下载包含安装器和免安装版的产物。两个 Windows 工作流都在 GitHub 托管的临时构建机上执行安装、重复覆盖安装和卸载检查，对比两种发行包的程序文件，并验证卸载后配置、密钥和聊天测试文件保持不变。
@@ -47,7 +59,7 @@ macOS 支持拖动窗口边缘调整尺寸、系统缩放和全屏。手动调�
 ## 验证与兼容性
 
 - 在 [GitHub Actions](https://github.com/mmddz886/MuxWing/actions/workflows/release.yml) 查看 macOS 与 Windows x64 的构建记录。Windows 图形界面和真实 Codex 客户端的交互仍需在桌面上验证。
-- 可用 C++17 编译并运行 `test/panel_geometry_test.cpp`，覆盖不同缩放、刷新率、负坐标、贴边与反向操作。
+- 可用 C++17 编译并运行 `test/panel_geometry_test.cpp`，覆盖不同缩放、负坐标、贴边、默认尺寸与最小尺寸。macOS 可编译 `test/window_layout_check.swift` 验证工作区切换不调整窗口。
 - Windows 首次验收请用独立测试账户，创建两个测试配置，核对窗口目录和进程相互独立，再验证切换、关闭、重开、导入、清理取消和恢复目录。客户端未确认完全退出时请勿清理。
 
 ## 聚合订阅
@@ -77,11 +89,24 @@ macOS 支持拖动窗口边缘调整尺寸、系统缩放和全屏。手动调�
 
 ## 自动压缩组件
 
-- 全局设置保存在 MuxWing 配置目录的 compression.json。独立 API 启动时接收统一阈值和续跑选项，单窗口将同一策略应用到所有 API 路由，官方路由没有压缩策略。主页只读取匹配运行编号且心跳新鲜的状态快照，无需查询前台窗口或侧栏位置。
+- 全局设置保存在 MuxWing 配置目录的 compression.json。独立 API 启动时接收统一阈值和续跑选项，单窗口将同一策略应用到所有 API 路由，官方路由没有压缩策略。设置中的压缩卡片只读取匹配运行编号且心跳新鲜的状态快照，无需查询前台窗口或侧栏位置。
+- 每个助手独立发布 `status/<run>/<instance>.json`，心跳间隔 2 秒，设置中的压缩卡片排除超过 8 秒的快照。按窗口和会话保留最近事件，时间相同时参考快照时间。没有运行子目录时兼容旧版 `status.json`。
+- 新建设置的 `mode` 默认为 `adaptive`：有效上下文用量优先，仅缺少有效数据时按次数保底。0 token 且窗口有效也视为有效数据。旧 JSON 或旧启动参数缺少 `mode` 时继续按 `count` 处理，保留 `context` 和 `hybrid`（任一阈值触发）语义。`percent` 缺省为 80。使用 `thread/tokenUsage/updated` 的 `last.totalTokens` 与 `modelContextWindow`，不可用时按策略决定保底或不触发。压缩和撤回会清除旧用量。快照提供最近成功压缩的 `trigger` 和当前压缩的 `pendingTrigger`（`context` / `count`）；手动或外部压缩清除旧触发依据。设置卡片直接显示判断依据、执行时机、来源及触发原因，无法区分的原生或手动来源不作进一步推断。
+- 界面仅提供「允许任务中途压缩」，开启时同时启用压缩成功后的自动继续，不再单独提供续跑开关。日常方案使用 `midTask=false`、`resume=false`；长任务方案使用 `midTask=true`、`resume=true`。载入已有全局设置时，将 `midTask=true`、`resume=false` 规范为自动继续，不在读取时写回，需新开 API 窗口生效；切换方案不改变全局启用状态。底层保留 `midTask` 与 `resume` 字段及旧独立 API 配置的兼容行为，缺少 `midTask` 时沿用旧 `resume` 值，修改全局规则后统一。独立窗口通过 `MUXWING_COMPACT_MID_TASK` 传入；聚合窗口按路由读取。旧规则关闭续跑时仍显示等待手动继续，并在压缩前确认活跃原生持续目标已暂停。压缩失败、取消、重复操作拦截或轮数上限仍会停止，自动继续不保证任务始终运行。
+- 原生压缩事件优先使用 contextCompaction 的 item ID 去重，避免同一长任务中的不同压缩被 turn ID 合并。缺少 item ID 时兼容旧事件。明确的 `session_turn_limit_exceeded` 上游错误单独显示轮数上限状态，不自动压缩或重放原任务。
+- 首次请求最多等待本会话的历史计数扫描 5 秒。同一会话在恢复或压缩期间最多排队 16 条，内存队列不写盘。停止、超时或未确认的压缩结果均不重放。仅在摘要明确失败且未安装、原请求尚未提交且未识别出服务端轮数上限时，暂停策略并直接提交原请求一次。中途续跑失败不重复原任务。
 
 - 为已开启压缩的独立 API 窗口及单窗口设置 CLI 路径，运行内置 MuxWingCompact 并调用桌面端自带的 CLI。不注册用户级市场、不写全局环境变量、不改动已有官方客户端。单窗口按会话判断是否启用压缩，官方会话不触发 MuxWing 自动压缩。组件只在标准流 app-server 上接入，核对四个临时事件的来源、命令、事件类型和哈希。仅开启中途续跑时另加 PreToolUse 检查。通过进程参数将服务商显示名设为 MuxWing API，保持原有服务商 ID、端点、密钥与模型，避免要求第三方返回 OpenAI 专用的压缩结果。摘要由同一个配置的模型处理。
 - 会话计数、响应 ID 和聊天路由默认保存在对应 `CODEX_HOME` 下的 `muxwing-compact` 子目录。按会话查找路由和计数，不能仅凭 `status.json` 判断数据位置。路由损坏时停止恢复，避免误用其他服务商。运行状态快照不含聊天内容和密钥。原始协议消息在本地内存中转发，Hook 只用本机回环端口传递计数元数据、调用标识和参数指纹。MuxWing 不向计数文件写入工具参数和结果。无需额外的网页服务。用户端无需安装 Python。
-- 构建脚本会把 tool/compact.dart 编译为独立程序。Mac 版位于应用包的 Contents/Helpers，Windows 版 MuxWingCompact.exe 与主程序放在一起。请保留完整目录。开发复测可以用 Python 3 运行 test/compact_loopback.py，依次传入组件和桌面端原始 CLI 的绝对路径。默认测试普通请求，附加 --tools 测试工具中途续跑，附加 --repeat 验证对故意重复调用的拦截，附加 --official 检查临时的模拟官方目录。测试使用新建的临时目录和模拟服务。
+- 构建脚本会把 tool/compact.dart 编译为独立程序。Mac 版位于应用包的 Contents/Helpers，Windows 版 MuxWingCompact.exe 与主程序放在一起。请保留完整目录。开发复测可以用 Python 3 运行 test/compact_loopback.py，依次传入组件和桌面端原始 CLI 的绝对路径。默认测试普通请求。附加 `--adaptive-context` 验证上下文优先策略的参数传递、触发依据持久化与状态快照，`--context` 验证按用量压缩，`--hybrid-context` 和 `--hybrid-count` 分别验证混合策略的两个触发条件。`--queue`、`--late` 和 `--cancel-summary` 覆盖连续发送及停止摘要后重发。`--failure` 验证摘要失败后的直发和暂停，`--summary-retry` 验证摘要重试成功后仍发送原消息，`--manual` 验证手动压缩与排队，`--recover` 验证重开后从聊天记录恢复计数。使用 `--mid-task-pause` 和 `--mid-task-goal-pause` 验证关闭续跑时的普通任务与持续目标暂停。`--turn-limit` 和 `--turn-limit-summary` 验证轮数上限及摘要阶段限额时不自动补发。`--native`、`--native-direct`、`--native-incompatible` 分别核对普通摘要路径、remote compaction v2 专用输出项和不兼容输出。兼容性测试使用本地模拟 API，不代表实际服务商支持该协议。使用 `--tools` 测试中途续跑，`--repeat` 或 `--repeat-two-cycles` 验证重复工具调用拦截。使用 `--official` 检查模拟的官方目录。测试使用新建的临时目录和模拟服务。
+
+## 本地诊断
+
+- `lib/diagnostics.dart` 提供本地 JSONL 日志，`main.dart` 捕获 Flutter 框架、平台分发、未处理异步异常及后端调用失败；设置、模型缓存、压缩保存、测速和统计的直接失败也记录操作与堆栈。原生进程崩溃转储不在此日志范围内。
+- 日志位于应用数据目录的 `diagnostics/events-0.jsonl` 至 `events-2.jsonl`，每份上限 256 KiB，单条上限 12 KiB，待写队列和内存记录各保留最多 128 条；相同告警或错误在 30 秒内去重。写入失败会停用磁盘日志，保留有界内存记录，不递归记录日志自身错误。
+- `DiagnosticsLog.shared.setVersion(appVersion)` 在平台目录发现之前设置版本。日志落盘及导出前分别脱敏，已使用或保存的密钥向日志器登记；上下文只允许小型运行元数据，禁止传入请求体、配置、环境或聊天内容。格式异常不记录 source，平台异常不记录 details。
+- 「设置 → 诊断与日志」通过系统保存对话框导出 JSON，重读固定日志文件并合并内存记录，包含应用和系统版本、运行摘要、丢弃及去重计数。不会遍历配置或聊天目录，不包含完整配置备份，也不自动上传。导出目标不能位于应用数据目录内，已有符号链接会被拒绝。
+- `flutter test test/diagnostics_test.dart test/settings_workspace_test.dart` 覆盖脱敏、轮换、队列、磁盘失败、历史合并和导出入口。磁盘不可用时仍应能导出内存记录。
 
 ## 本地数据
 
@@ -104,5 +129,5 @@ macOS 支持拖动窗口边缘调整尺寸、系统缩放和全屏。手动调�
 - lib/model_panel.dart 和 lib/model_cache.dart 负责模型筛选与勾选保存。lib/shared.dart 和 lib/shared_panel.dart 管理聚合订阅窗口。
 - lib/model.dart、connection.dart 实现共享数据约束和网络测试。
 - macos/Runner/Host.swift 连接 Flutter 与 Core 内独立复制的 Swift 模块。
-- lib/windows.dart、bridge.dart、history.dart、windows_path.dart 负责 Windows 数据、启动、协议转换与会话管理。windows/runner/muxwing.cpp 实现托盘、进程识别与 DPAPI。windows/runner/panel_motion.cpp 和 panel_geometry.h 实现 Windows 侧栏动画、显示器同步与位置计算。
+- lib/windows.dart、bridge.dart、history.dart、windows_path.dart 负责 Windows 数据、启动、协议转换与会话管理。windows/runner/muxwing.cpp 实现托盘、进程识别与 DPAPI。windows/runner/panel_motion.cpp 和 panel_geometry.h 实现 Windows 工作区尺寸、显示器同步与位置计算。
 - test 目录提供可重复执行的界面和核心测试。

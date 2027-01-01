@@ -58,7 +58,7 @@ void main() {
     await editProfile(tester, '开发');
     expect(tester.widget<CupertinoSwitch>(fastSwitch).value, isFalse);
     await tap(fastSwitch);
-    await tap(find.byTooltip('关闭面板'));
+    await tap(find.byTooltip('返回设置'));
     expect(find.text('放弃还没保存的修改？'), findsOneWidget);
     await tap(
       find.descendant(of: find.byType(AlertDialog), matching: find.text('取消')),
@@ -70,10 +70,9 @@ void main() {
 
     await editProfile(tester, '开发');
     expect(tester.widget<CupertinoSwitch>(fastSwitch).value, isTrue);
-    await tap(find.byTooltip('关闭面板'));
+    await tap(find.byTooltip('返回设置'));
     expect(find.byType(AlertDialog), findsNothing);
-    await openToolsMenu(tester);
-    await tap(find.text('配置分组'));
+    await openSettingsTool(tester, '配置分组');
     await tester.tap(
       find.descendant(
         of: find.byType(ExpansionTile),
@@ -90,7 +89,7 @@ void main() {
           widget is TextField && widget.decoration?.hintText == '请输入 API Key',
     );
     expect(tester.widget<TextField>(copiedKey).controller!.text, isEmpty);
-    await tap(find.byTooltip('关闭面板'));
+    await tap(find.byTooltip('返回设置'));
     await tap(find.text('放弃修改'));
     await addProfile(tester);
     expect(tester.widget<CupertinoSwitch>(fastSwitch).value, isFalse);
@@ -213,6 +212,8 @@ void main() {
     expect(hides, 0, reason: '打开官方订阅或切回 API 窗口时应保留 MuxWing');
     expect(lookups, 0);
     expect(find.text('选择模型'), findsOneWidget);
+    await tester.tap(find.text('返回主页'));
+    await tester.pumpAndSettle();
     expect(find.text('1 MiB'), findsOneWidget);
     running = false;
     await tester.pump(const Duration(seconds: 4));
@@ -261,12 +262,14 @@ void main() {
     }
     expect(probes, 3);
     expect(launches, isEmpty);
-    await tester.tap(find.text('批量删除'));
+    await openSettingsTool(tester, '批量删除');
     await tester.pumpAndSettle();
     expect(find.textContaining('暂无可删除'), findsOneWidget);
     expect(find.text('全选'), findsNothing);
     expect(find.byType(Checkbox), findsNothing);
     await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('返回主页'));
     await tester.pumpAndSettle();
     installed = true;
     await tester.tap(find.text('官方订阅'));
@@ -324,19 +327,20 @@ void main() {
       expect(find.text('官方订阅'), findsOneWidget);
       expect(find.byTooltip('删除配置「开发」'), findsNothing);
       await editProfile(tester, '开发');
-      final close = find.byTooltip('关闭面板');
-      expect(close.hitTestable(), findsOneWidget);
+      final back = find.byTooltip('返回设置');
+      expect(back.hitTestable(), findsOneWidget);
+      expect(find.byTooltip('关闭面板'), findsNothing);
       final deleteRect = tester.getRect(find.byTooltip('删除配置「开发」'));
-      final closeRect = tester.getRect(close);
+      final backRect = tester.getRect(back);
       expect(deleteRect.size, const Size.square(30));
-      expect(closeRect.size, deleteRect.size);
-      expect(closeRect.left, greaterThan(deleteRect.right));
-      expect(closeRect.center.dy, deleteRect.center.dy);
+      expect(backRect.size, deleteRect.size);
+      expect(backRect.right, lessThan(deleteRect.left));
+      expect(backRect.center.dy, deleteRect.center.dy);
       expect(find.byIcon(Icons.more_horiz_rounded), findsNothing);
       expect(find.byTooltip('删除配置「开发」').hitTestable(), findsOneWidget);
       expect(find.text('编辑配置'), findsOneWidget);
       expect(find.text('模型 ID'), findsNothing);
-      expect(find.textContaining('勾选要使用的模型'), findsOneWidget);
+      expect(find.textContaining('勾选后自动保存'), findsOneWidget);
       expect(find.text('demo********abcd'), findsOneWidget);
       await tap(find.text('测试连接'));
       final dialog = find.byType(AlertDialog);
@@ -353,22 +357,23 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('demo-1234-abcd'), findsNothing);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tap(close);
+      await tap(back);
       expect(find.text('编辑配置'), findsNothing);
+      expect(find.text('新增配置'), findsOneWidget);
       await editProfile(tester, '开发');
       await tester.enterText(find.byType(TextField).first, '修改草稿');
-      await tap(close);
+      await tap(back);
       expect(find.text('放弃还没保存的修改？'), findsOneWidget);
       await tap(find.descendant(of: dialog, matching: find.text('取消')));
       expect(find.text('修改草稿'), findsOneWidget);
-      await tap(close);
+      await tap(back);
       await tap(find.text('放弃修改'));
       expect(find.text('编辑配置'), findsNothing);
       expect(calls, isNot(contains('quit')));
       expect(calls, isNot(contains('save')));
       await addProfile(tester);
       expect(find.byTooltip('删除配置「开发」'), findsNothing);
-      expect(tester.getSize(close), deleteRect.size);
+      expect(tester.getSize(back), deleteRect.size);
       final fields = find.byType(TextField);
       await tester.enterText(fields.at(1), 'fake-key');
       await tester.enterText(fields.at(2), 'https://example.com/v1');
@@ -380,13 +385,15 @@ void main() {
       await tester.enterText(fields.first, '新配置');
       await tap(find.text('取消'));
       await tap(find.text('放弃修改'));
-      await tap(find.text('导入聊天'));
+      expect(find.text('新增配置'), findsOneWidget);
+      await returnToHome(tester);
+      await openSettingsTool(tester, '导入聊天');
       expect(find.text('聊天来源'), findsOneWidget);
-      expect(tester.getSize(close), deleteRect.size);
+      expect(tester.getSize(back), deleteRect.size);
       await tap(find.text('取消'));
-      await tap(find.text('批量删除'));
+      await openSettingsTool(tester, '批量删除');
       expect(find.byType(Checkbox), findsOneWidget);
-      expect(tester.getSize(close), deleteRect.size);
+      expect(tester.getSize(back), deleteRect.size);
       await tap(find.text('全选'));
       await tap(find.text('删除所选…'));
       expect(find.text('同时删除聊天记录'), findsOneWidget);
@@ -437,7 +444,7 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    await tap('批量删除');
+    await openSettingsTool(tester, '批量删除');
     await tap('全选');
     await tap('删除所选…');
     await tap('删除配置');
@@ -505,7 +512,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tap('批量删除');
+      await openSettingsTool(tester, '批量删除');
       expect(find.byType(Checkbox), findsNWidgets(4));
       await tap('全选');
       final boxes = tester.widgetList<Checkbox>(find.byType(Checkbox)).toList();
@@ -535,6 +542,8 @@ void main() {
           {'id': id, if (clear) 'chatToken': 'batch-2'},
       ]);
       expect(find.byType(Checkbox), findsNothing);
+      await tester.tap(find.text('返回主页'));
+      await tester.pumpAndSettle();
       expect(find.byTooltip('打开开发'), findsNothing);
       expect(find.byTooltip('打开测试'), findsNothing);
       expect(find.byTooltip('切回运行站点'), findsOneWidget);
@@ -628,12 +637,14 @@ void main() {
         {'id': p.id, if (clear) 'chatToken': 'test-3'},
       ]);
       expect(find.text('编辑配置'), findsNothing);
-      expect(find.text('批量删除'), findsOneWidget);
+      expect(find.text('新增配置'), findsOneWidget);
+      await returnToHome(tester);
+      expect(find.text('批量删除'), findsNothing);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox());
     });
   }
-  testWidgets('打开 API、官方订阅或切回聚合订阅都保留右侧草稿', (tester) async {
+  testWidgets('编辑时主页启动入口隐藏，返回主页保护草稿后仍可切回运行窗口', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(913, 584);
     addTearDown(tester.view.resetPhysicalSize);
@@ -682,8 +693,24 @@ void main() {
     await tester.pumpAndSettle();
     await addProfile(tester);
     await tester.enterText(find.byType(TextField).first, '测试草稿');
+    expect(find.byTooltip('打开未配置'), findsNothing);
+    expect(find.byTooltip('切回个人'), findsNothing);
+    expect(find.text('官方订阅'), findsNothing);
+    expect(find.text('聚合订阅'), findsNothing);
+    await tester.tap(find.text('返回主页'));
+    await tester.pumpAndSettle();
+    expect(find.text('放弃还没保存的修改？'), findsOneWidget);
+    await tester.tap(
+      find.descendant(of: find.byType(AlertDialog), matching: find.text('取消')),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('测试草稿'), findsOneWidget);
+    expect(commands.where((command) => command.startsWith('launch:')), isEmpty);
+    await tester.tap(find.text('返回主页'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('放弃修改'));
+    await tester.pumpAndSettle();
     for (final target in [
-      find.byTooltip('打开未配置'),
       find.byTooltip('切回个人'),
       find.text('官方订阅'),
       find.text('聚合订阅'),
@@ -695,9 +722,9 @@ void main() {
         await tester.pumpAndSettle();
       }
       expect(find.byType(AlertDialog), findsNothing);
-      expect(find.text('测试草稿'), findsOneWidget);
+      expect(find.text('测试草稿'), findsNothing);
     }
-    expect(commands, [
+    expect(commands.where((command) => !command.startsWith('panel:')), [
       'launch:${live.id}',
       'launch:$official',
       'shared:$sharedWindow',

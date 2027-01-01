@@ -381,13 +381,13 @@ supports_websockets = false
             assert reply['collaborationMode']['settings']['model'] == other
         send(73,tid,a,message=[dict(type='text',text='after-restart-marker')],
              collaborationMode=by_id['collaborationMode'])
-        # The asynchronous history scan can restore three prior turns,
+        # The history scan must restore the prior turns before submission,
         # triggering a compression before the queued message at threshold 2.
         compacted = 0
         if '--compact' in sys.argv:
             counter = Path(tmp)/'muxwing-compact'/(tid+'.json')
             compacted = json.loads(counter.read_text())['compactions']
-            assert compacted in (0, 1)
+            assert compacted == 1, counter.read_text()
         assert calls[before:] == [(a, model)] * (1 + compacted), calls
         assert ['after-restart-marker' in h for h in histories[before:]] == [False]*compacted+[True]
         assert 'marker-1' in histories[before] and 'marker-0' not in histories[before]

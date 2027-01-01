@@ -12,7 +12,11 @@ struct Failure: LocalizedError {
 struct CompactOptions: Codable, Equatable {
     let threshold: Int
     let resume: Bool
+    var midTask: Bool? = nil
+    var midTaskEnabled: Bool { midTask ?? resume }
     var overlay: Bool? = nil
+    var mode: String? = "adaptive"
+    var percent: Int? = nil
 }
 
 struct Profile: Identifiable, Codable, Equatable {

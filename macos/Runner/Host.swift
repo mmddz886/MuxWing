@@ -134,6 +134,7 @@ import FlutterMacOS
     let id = args["id"] as? String ?? ""
     let key = args["key"] as? String ?? ""
     switch method {
+    case "diagnosticsRoot": return store.layout.root.path
     case "panel":
       await window?.expand(
         args["open"] as? Bool == true, immediate: args["immediate"] as? Bool == true)

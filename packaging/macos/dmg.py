@@ -1,5 +1,5 @@
 # Settings loaded by dmgbuild from the repository root.
-app = "build/macos/Build/Products/Release/MuxWing.app"
+app = "dist/MuxWing.app"
 files = [app]
 symlinks = {"Applications": "/Applications"}
 icon = app + "/Contents/Resources/AppIcon.icns"

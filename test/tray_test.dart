@@ -93,20 +93,16 @@ class TrayHost {
 }
 
 void main() {
-  testWidgets('默认关闭隐藏，托盘唤起快捷切换，取消后可进入设置', (t) async {
+  testWidgets('默认关闭隐藏，托盘移除快捷切换并可进入设置', (t) async {
     final h = TrayHost([]);
     await h.start(t);
     await h.send(t, '', method: 'close');
     expect(h.calls, contains('hide'));
-    final pending = h.send(t, h.item('快捷切换')['action']);
-    await t.pumpAndSettle();
-    expect(h.calls, contains('reveal'));
-    expect(find.byTooltip('关闭快捷切换'), findsOneWidget);
-    await t.tap(find.byTooltip('关闭快捷切换'));
-    await t.pumpAndSettle();
-    await pending;
+    expect(h.items.map((item) => item['title']), isNot(contains('快捷切换')));
     await h.send(t, h.item('设置')['action']);
     await t.pumpAndSettle();
+    expect(h.calls, contains('reveal'));
+    await revealSettings(t, find.text('关闭窗口后继续运行'));
     expect(find.text('关闭窗口后继续运行'), findsOneWidget);
     expect(h.launches, isEmpty);
     await t.pumpWidget(const SizedBox());
@@ -224,16 +220,20 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('快捷菜单打开用量统计前收起工具菜单', (t) async {
+  testWidgets('在设置内从系统快捷菜单打开用量统计后可返回设置', (t) async {
     final h = TrayHost([]);
     await h.start(t, withRoot: false);
-    await openToolsMenu(t);
-    expect(find.byType(MenuItemButton), findsNWidgets(5));
+    await openSettings(t);
+    expect(find.text('配置分组'), findsOneWidget);
     await h.send(t, h.item('用量统计')['action']);
     expect(h.calls, contains('reveal'));
     await t.pumpAndSettle();
-    expect(find.byType(MenuItemButton), findsNothing);
-    expect(find.text('用量统计'), findsOneWidget);
+    expect(find.text('配置分组'), findsOneWidget);
+    expect(find.byKey(const ValueKey(Panel.usage)), findsOneWidget);
+    await t.tap(find.byTooltip('返回设置'));
+    await t.pumpAndSettle();
+    expect(find.text('设置'), findsOneWidget);
+    expect(find.text('配置分组'), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
 
@@ -287,8 +287,7 @@ void main() {
     await t.enterText(find.byType(TextField).first, '未保存的内容');
     expect(await status(), {'busy': '', 'dirty': true, 'dialog': false});
     expect(find.byType(AlertDialog), findsNothing);
-    await t.tap(find.byTooltip('关闭面板'));
-    await t.pumpAndSettle();
+    await returnToHome(t);
     expect(await status(), {'busy': '', 'dirty': true, 'dialog': true});
     expect(find.byType(AlertDialog), findsOneWidget);
     await t.tap(find.text('取消').hitTestable());

@@ -23,6 +23,7 @@ import 'profile_backup.dart';
 import 'usage.dart';
 import 'official_quota.dart';
 import 'speed_test.dart';
+import 'diagnostics.dart' as diagnostic;
 
 part 'editor.dart';
 part 'model_panel.dart';
@@ -32,9 +33,11 @@ part 'history_panel.dart';
 part 'tools_panel.dart';
 part 'tray.dart';
 part 'desktop_panel.dart';
-part 'quick_switch.dart';
 part 'backup_panel.dart';
 part 'metrics_panel.dart';
+part 'settings_workspace.dart';
+part 'home_workspace.dart';
+part 'diagnostics_panel.dart';
 
 const blue = Color(0xff2d5ef0);
 const green = Color(0xff1fb378);
@@ -81,24 +84,58 @@ Widget _selectionBox(bool checked, VoidCallback? toggle) => SizedBox.square(
 );
 
 void main(List<String> args) {
-  WidgetsFlutterBinding.ensureInitialized();
-  final Backend host = Platform.isWindows
-      ? WindowsHost(args).call
-      : (method, args) => channel.invokeMethod(method, args);
-  runApp(
-    MuxWing(
-      (method, args) {
-        if (method == 'sharedQuota') {
-          return readSharedQuota(
-            args['root'] as String,
-            () async => await host('catalogCli', {}) as String,
-          );
+  final diagnostics = diagnostic.DiagnosticsLog.shared;
+  diagnostics.setVersion(appVersion);
+  runZonedGuarded(
+    () async {
+      WidgetsFlutterBinding.ensureInitialized();
+      final present = FlutterError.onError;
+      FlutterError.onError = (details) {
+        diagnostics.record(
+          'flutter.framework',
+          error: details.exception,
+          stackTrace: details.stack,
+        );
+        present?.call(details);
+      };
+      ui.PlatformDispatcher.instance.onError = (error, stack) {
+        diagnostics.record('dart.platform', error: error, stackTrace: stack);
+        return true;
+      };
+      final Backend host = Platform.isWindows
+          ? WindowsHost(args).call
+          : (method, args) => channel.invokeMethod(method, args);
+      try {
+        final root = await host('diagnosticsRoot', {});
+        if (root is String && root.isNotEmpty) {
+          await diagnostics.initialize(root, version: appVersion);
         }
-        return host(method, args);
-      },
-      nativeDesktop: true,
-      fixedStage: Platform.isMacOS || Platform.isWindows,
-    ),
+      } catch (error, stack) {
+        diagnostics.record(
+          'app.initializeDiagnostics',
+          error: error,
+          stackTrace: stack,
+        );
+      }
+      diagnostics.record('app.start', level: diagnostic.DiagnosticLevel.info);
+      runApp(
+        MuxWing(
+          (method, args) {
+            if (method == 'sharedQuota') {
+              return readSharedQuota(
+                args['root'] as String,
+                () async => await host('catalogCli', {}) as String,
+              );
+            }
+            return host(method, args);
+          },
+          nativeDesktop: true,
+          fixedStage: Platform.isMacOS || Platform.isWindows,
+        ),
+      );
+    },
+    (error, stack) =>
+        diagnostics.record('dart.uncaught', error: error, stackTrace: stack),
   );
 }
 
@@ -116,7 +153,7 @@ class MuxWing extends StatefulWidget {
 }
 
 class _MuxWingState extends State<MuxWing> {
-  final wide = ValueNotifier(false);
+  final wide = ValueNotifier(true);
   ThemeMode mode = ThemeMode.system;
 
   @override
@@ -125,20 +162,16 @@ class _MuxWingState extends State<MuxWing> {
     super.dispose();
   }
 
-  // Clip the Navigator only when the native window hides the prelaid drawer.
+  // The launcher and settings both use the current native client area.
   Widget viewport(BuildContext context, Widget? child) {
     final media = MediaQuery.of(context);
-    // The native window can reveal the hidden part of the previous frame
-    // before the first expanded frame reaches the display.
     return ColoredBox(
       color: Theme.of(context).colorScheme.surface,
       child: ValueListenableBuilder<bool>(
         valueListenable: wide,
         child: child,
         builder: (context, expanded, navigator) {
-          final width = expanded
-              ? media.size.width
-              : media.size.width.clamp(0.0, 516.0);
+          final width = media.size.width;
           return Align(
             alignment: Alignment.centerLeft,
             child: SizedBox(
@@ -290,10 +323,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       url = TextEditingController();
   final keyFocus = FocusNode(), nameFocus = FocusNode();
   final shortcutsFocus = FocusNode();
-  final toolsFocus = FocusNode();
-  final toolsController = MenuController();
   final scroll = ScrollController();
-  bool fitsWindow = false;
+  bool fitsWindow = true, homeModelsOnly = false;
+  _SettingsPage settingsPage = _SettingsPage.general;
+  bool exportingDiagnostics = false;
+  String diagnosticsNote = '';
+  bool diagnosticsFailed = false;
+  final reportedCompressionErrors = <String, String>{};
   String? compressionRoot, selectedProgress;
   final organizer = Organizer();
   DesktopStore? desktopStore;
@@ -302,12 +338,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   Timer? healthTimer;
   HttpClient? updateClient;
   ReleaseInfo? release;
-  String registeredShortcut = '',
-      settingsError = '',
-      updateStatus = '',
-      shortcutError = '',
-      loginState = '';
-  bool changingShortcut = false, changingLogin = false;
+  String settingsError = '', updateStatus = '', loginState = '';
+  bool changingLogin = false;
   String groupFilter = '';
   EdgeDraggingAutoScroller? groupScroller;
   DragTargetDetails<Object>? groupPointer;
@@ -330,7 +362,13 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   int period = 0;
   bool scanning = false;
   CompressionPolicy? compression;
+  Future<void> compressionSave = Future<void>.value();
+  bool compressionDetails = false, compressionCustom = false;
+  int compressionFieldsRevision = 0,
+      compressionInputRevision = 0,
+      compressionSelectionRevision = 0;
   List<ProgressRow> progress = [];
+  String compressionHint = '等待 API 会话';
   final pendingCompression = <String, int>{};
   SharedHub? hub;
   OfficialQuota? quota;
@@ -342,7 +380,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   int transition = 0;
   bool opening = false, closing = false;
   bool openedFromSettings = false;
-  Widget? preparedEditor;
   bool traceMotion = false;
   String? traySnapshot;
   bool trayBusy = false, trayNeedsWindow = false;
@@ -418,8 +455,30 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       panel == Panel.edit &&
       (jsonEncode(base) != jsonEncode(draft) || entered.isNotEmpty);
   String get entered => secret.text == stored ? '' : secret.text;
-  Future<dynamic> call(String method, [Json args = const {}]) =>
-      widget.backend(method, args);
+  Future<dynamic> call(String method, [Json args = const {}]) async {
+    final diagnostics = diagnostic.DiagnosticsLog.shared;
+    if (args['key'] case String key when key.isNotEmpty) {
+      diagnostics.registerSecrets([key]);
+    }
+    try {
+      final value = await widget.backend(method, args);
+      if (method == 'resolve' && value is String) {
+        diagnostics.registerSecrets([value]);
+      }
+      return value;
+    } catch (error, stack) {
+      recordFailure('backend.$method', error, stack);
+      rethrow;
+    }
+  }
+
+  void recordFailure(String operation, Object error, StackTrace stack) =>
+      diagnostic.DiagnosticsLog.shared.record(
+        operation,
+        error: error,
+        stackTrace: stack,
+        context: {'panel': panel?.name ?? 'home'},
+      );
   void update([VoidCallback? change]) {
     if (mounted) setState(change ?? () {});
   }
@@ -516,7 +575,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     keyFocus.dispose();
     nameFocus.dispose();
     shortcutsFocus.dispose();
-    toolsFocus.dispose();
     super.dispose();
   }
 
@@ -598,7 +656,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (compressionRoot != null) {
         try {
           organizer.load(compressionRoot!);
-        } catch (_) {
+        } catch (error, stack) {
+          recordFailure('profiles.loadGroups', error, stack);
           groupError =
               '无法读取分组，已暂停 API 启动、聚合接入和测速。请检查 profile-groups.json 并重开应用，原文件已保留。';
         }
@@ -608,7 +667,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       if (compressionRoot != null) {
         try {
           compression = CompressionPolicy.load(compressionRoot!);
-        } catch (_) {
+        } catch (error, stack) {
+          recordFailure('compression.loadSettings', error, stack);
           compression = const CompressionPolicy(false);
           compressionError = '压缩设置无法读取，已暂停自动压缩。请重新保存压缩设置。';
         }
@@ -634,14 +694,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       await refresh();
       if (first && mounted) {
         originalIcon = await call('officialIcon');
-        if (widget.setWide != null &&
-            transition == 0 &&
-            (data['argument'] ?? '').isEmpty) {
-          // Let the list render first, then lay out one empty form offstage.
-          await WidgetsBinding.instance.endOfFrame;
-          if (!mounted) return;
-          if (transition == 0) preparedEditor = editor();
-        }
         if ((data['argument'] ?? '').isNotEmpty) {
           await edit();
           await choose(data['argument']);
@@ -650,7 +702,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
       for (final p in profiles) {
         if (p.icon != null) loadSymbol(p.icon!);
       }
-    } catch (e) {
+    } catch (e, stack) {
+      recordFailure('profiles.load', e, stack);
       error = message(e);
     }
     update();
@@ -670,9 +723,10 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         progress = await compressionProgress(status, {
           for (final p in profiles) p.id: p.name,
           for (final p in profiles) providerId(p): p.name,
-        });
+        }, report: (v) => compressionHint = v);
       }
-    } catch (e) {
+    } catch (e, stack) {
+      recordFailure('runtime.refresh', e, stack);
       error = message(e);
     } finally {
       refreshing = false;
@@ -702,7 +756,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     });
     try {
       await action();
-    } catch (e) {
+    } catch (e, stack) {
+      recordFailure('ui.perform', e, stack);
       if (inline && panel != null) {
         result(message(e));
       } else {
@@ -800,18 +855,19 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     }
   }
 
-  Future<bool> show(Panel next) async {
+  Future<bool> show(Panel next, {bool keepSettingsParent = false}) async {
     if (trayNeedsWindow) await revealForTray();
     if (!mounted) return false;
     final serial = ++transition;
     final watch = traceMotion ? (Stopwatch()..start()) : null;
     final resize = panel == null || closing;
-    preparedEditor = null;
     opening = true;
     widget.setWide?.call(true);
     update(() {
-      openedFromSettings =
-          panel == Panel.settings && !closing && next != Panel.settings;
+      openedFromSettings = next != Panel.settings;
+      if (next == Panel.edit || next == Panel.models) {
+        settingsPage = _SettingsPage.profiles;
+      }
       closing = false;
       panel = next;
     });
@@ -838,6 +894,11 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
 
   Future<void> close({bool immediate = false}) async {
     if (panel == null || (closing && !immediate)) return;
+    if (openedFromSettings && !immediate) {
+      reset();
+      if (await show(Panel.settings)) await readLogin();
+      return;
+    }
     final serial = ++transition;
     opening = false;
     hideKey();
@@ -859,12 +920,18 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     widget.setWide?.call(fitsWindow);
     update(() {
       closing = false;
+      openedFromSettings = false;
       panel = null;
     });
   }
 
   Future<void> cancel() async {
     if (await leave()) await close();
+  }
+
+  Future<void> returnHome() async {
+    if (busy.isNotEmpty || !await leave() || !mounted) return;
+    await close(immediate: true);
   }
 
   Future<String> taskNotice(String id) async {
@@ -879,7 +946,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     try {
       if (compressionRoot != null) organizer.requireCurrent(compressionRoot!);
       return true;
-    } catch (e) {
+    } catch (e, stack) {
+      recordFailure('profiles.verifyGroups', e, stack);
       flash(message(e));
       return false;
     }
@@ -1186,6 +1254,17 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   String memory(int bytes) => bytes >= 1073741824
       ? '${(bytes / 1073741824).toStringAsFixed(2)} GiB'
       : '${(bytes / 1048576).round()} MiB';
+  Widget fastModeIndicator() => Tooltip(
+    message: '快速模式已开启',
+    excludeFromSemantics: true,
+    child: Icon(
+      Icons.bolt_rounded,
+      size: 12,
+      color: accent,
+      semanticLabel: '快速模式已开启',
+    ),
+  );
+
   Widget row({
     Profile? p,
     bool add = false,
@@ -1271,7 +1350,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ? null
             : () {
                 if (add) {
-                  openTool(Panel.settings);
+                  selectSettingsPage(_SettingsPage.profiles);
                 } else if (p == null) {
                   openSubscription(shared);
                 } else if (selected && panel == Panel.models) {
@@ -1328,7 +1407,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                         ),
                         Expanded(
                           child: Row(
-                            spacing: 8,
                             children: [
                               Flexible(
                                 child: Text(
@@ -1338,8 +1416,14 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                                   overflow: TextOverflow.ellipsis,
                                 ),
                               ),
-                              if (p != null)
+                              if (activeP?.fastMode == true) ...[
+                                const SizedBox(width: 2),
+                                fastModeIndicator(),
+                              ],
+                              if (p != null) ...[
+                                const SizedBox(width: 8),
                                 modelCountText(count, active: selected),
+                              ],
                             ],
                           ),
                         ),
@@ -1442,7 +1526,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
         if (destination != null) toolNote = '';
       });
       unawaited(syncTray());
-    } catch (e) {
+    } catch (e, stack) {
+      recordFailure('profiles.reorder', e, stack);
       final detail = e is FileSystemException
           ? '未能保存排序，请检查本地目录权限。'
           : message(e);
@@ -1585,10 +1670,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
               '设置',
               Icons.settings_outlined,
               () => openTool(Panel.settings),
-              badge:
-                  hasUpdate ||
-                  shortcutError.isNotEmpty ||
-                  settingsError.isNotEmpty,
+              badge: hasUpdate || settingsError.isNotEmpty,
             ),
         ], dense: dense),
         Expanded(
@@ -1631,7 +1713,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
             ],
           ),
         ),
-        if (loaded) compressionCard(),
         if (error.isNotEmpty)
           Container(
             margin: const EdgeInsets.fromLTRB(24, 0, 24, 10),
@@ -1650,23 +1731,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
           ),
         bar(
           [
-            button(
-              '导入聊天',
-              () => history(false),
-              link: true,
-              tint: fg,
-              icon: Icons.save_alt,
-            ),
-            button(
-              '批量删除',
-              () => history(true),
-              link: true,
-              tint: fg,
-              icon: Icons.delete_outline,
-            ),
             Expanded(
               child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+                mainAxisAlignment: MainAxisAlignment.start,
                 spacing: 5,
                 children: [
                   Icon(
@@ -1706,11 +1773,6 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     return CallbackShortcuts(
       bindings: {
         SingleActivator(
-          LogicalKeyboardKey.keyK,
-          meta: Platform.isMacOS,
-          control: !Platform.isMacOS,
-        ): quickSwitch,
-        SingleActivator(
           LogicalKeyboardKey.keyN,
           meta: Platform.isMacOS,
           control: !Platform.isMacOS,
@@ -1744,95 +1806,9 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     absorbing: busy.isNotEmpty,
                     child: LayoutBuilder(
                       builder: (_, size) {
-                        final split = panel != null && size.maxWidth >= 795;
-                        // Fractional Windows DPI can round the native stage by a pixel.
-                        final drawerWidth = fitsWindow
-                            ? (size.maxWidth * .38).clamp(397.0, 520.0)
-                            : split && widget.setWide != null
-                            ? size.maxWidth - 516
-                            : 397.0;
-                        return Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Positioned(
-                              left: 0,
-                              top: 0,
-                              bottom: 0,
-                              right: split ? drawerWidth : 0,
-                              child: Offstage(
-                                offstage: panel != null && !split,
-                                child: Semantics(
-                                  container: true,
-                                  explicitChildNodes: true,
-                                  child: IgnorePointer(
-                                    ignoring: testing,
-                                    child: list(
-                                      size.maxWidth - (split ? drawerWidth : 0),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (panel != null || preparedEditor != null)
-                              Positioned(
-                                right: 0,
-                                top: 0,
-                                bottom: 0,
-                                width: split || preparedEditor != null
-                                    ? drawerWidth
-                                    : size.maxWidth,
-                                child: Offstage(
-                                  offstage: panel == null,
-                                  child: TickerMode(
-                                    enabled: panel != null,
-                                    child: Semantics(
-                                      container: true,
-                                      explicitChildNodes: true,
-                                      key: ValueKey(panel ?? Panel.edit),
-                                      child: ExcludeFocus(
-                                        excluding: closing || panel == null,
-                                        child: IgnorePointer(
-                                          ignoring: closing,
-                                          child: Container(
-                                            decoration: BoxDecoration(
-                                              color: surface,
-                                              border: Border(
-                                                left: BorderSide(
-                                                  color: edge,
-                                                  width: 1,
-                                                ),
-                                              ),
-                                            ),
-                                            child: Material(
-                                              color: Colors.transparent,
-                                              child:
-                                                  preparedEditor ??
-                                                  switch (panel) {
-                                                    Panel.edit => editor(),
-                                                    Panel.models =>
-                                                      modelsPanel(),
-                                                    Panel.groups =>
-                                                      groupsPanel(),
-                                                    Panel.settings =>
-                                                      settingsPanel(),
-                                                    Panel.health =>
-                                                      healthPanel(),
-                                                    Panel.speed => speedPanel(),
-                                                    Panel.usage => usagePanel(),
-                                                    Panel.backup =>
-                                                      backupPanel(),
-                                                    _ => historyPanel(),
-                                                  },
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                          ],
-                        );
+                        return panel == null
+                            ? homeWorkspace(size.maxWidth)
+                            : settingsWorkspace(size.maxWidth);
                       },
                     ),
                   ),

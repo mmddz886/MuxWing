@@ -162,7 +162,9 @@ extension _Editor on _HomeState {
       );
     }, inline: true);
     // Keep the panel usable while the provider is responding.
-    if (mounted && added != null) await _openModels(added!);
+    if (mounted && added != null) {
+      await _openModels(added!, keepSettingsParent: true);
+    }
   }
 
   Future<void> testConnection() async {
@@ -201,6 +203,7 @@ extension _Editor on _HomeState {
         '测试连接',
       );
       if (!approved || !current() || testing) return;
+      diagnostic.DiagnosticsLog.shared.registerSecrets([key]);
       check = ConnectionCheck();
       update(() {
         note = '';
@@ -208,7 +211,10 @@ extension _Editor on _HomeState {
       });
       final text = await check.run(raw, key);
       if (probe == check) result(text, ok: true);
-    } catch (e) {
+    } catch (e, stack) {
+      if (check != null && check == probe) {
+        recordFailure('profiles.testConnection', e, stack);
+      }
       if (check == probe) result(message(e));
     } finally {
       if (check == probe) update(() => probe = null);
@@ -514,19 +520,13 @@ extension _Editor on _HomeState {
       IconButton(
         tooltip: '返回设置',
         style: panelButtonStyle,
-        onPressed: testing ? null : () => openTool(Panel.settings),
+        onPressed: testing ? null : cancel,
         icon: const Icon(Icons.chevron_left_rounded, size: 20),
       ),
     Expanded(
       child: Text(title, style: heading, overflow: TextOverflow.ellipsis),
     ),
     ?trailing,
-    IconButton(
-      tooltip: '关闭面板',
-      style: panelButtonStyle,
-      onPressed: cancel,
-      icon: const Icon(Icons.close_rounded, size: 19),
-    ),
   ]);
   Widget feedback() => note.isEmpty
       ? const SizedBox.shrink()
@@ -706,7 +706,7 @@ extension _Editor on _HomeState {
                               ? '转接到 /chat/completions，请保持 MuxWing 运行。'
                               : p == null
                               ? '保存后自动读取模型列表，请勾选要使用的模型。'
-                              : '保存后点击配置行，勾选要使用的模型。',
+                              : '保存后在 API 配置中选择模型，勾选后自动保存。',
                           style: small.copyWith(color: muted, height: 1.5),
                         ),
                       ],

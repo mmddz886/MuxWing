@@ -10,7 +10,8 @@ import 'model.dart';
 import 'windows.dart' show atomic;
 
 const appVersion = '2.2.0';
-const hotkeys = ['', 'M', 'K', 'J'];
+const officialRepositoryUrl = 'https://github.com/mmddz886/MuxWing';
+const releaseHistoryUrl = '$officialRepositoryUrl/releases';
 
 String monitorId(Profile p) =>
     sha256.convert(utf8.encode(jsonEncode([p.id, p.url, p.keyID]))).toString();
@@ -18,13 +19,11 @@ String monitorId(Profile p) =>
 class DesktopSettings {
   final ThemeMode theme;
   final bool background, autoCheck;
-  final String shortcut;
   final Set<String> monitored;
   const DesktopSettings({
     this.theme = ThemeMode.system,
     this.background = true,
     this.autoCheck = true,
-    this.shortcut = '',
     this.monitored = const {},
   });
 
@@ -32,13 +31,11 @@ class DesktopSettings {
     ThemeMode? theme,
     bool? background,
     bool? autoCheck,
-    String? shortcut,
     Set<String>? monitored,
   }) => DesktopSettings(
     theme: theme ?? this.theme,
     background: background ?? this.background,
     autoCheck: autoCheck ?? this.autoCheck,
-    shortcut: shortcut ?? this.shortcut,
     monitored: monitored ?? this.monitored,
   );
 
@@ -46,7 +43,6 @@ class DesktopSettings {
     final data = jsonDecode(raw) as Json;
     final monitored = (data['monitored'] as List).cast<String>().toSet();
     if (data['schema'] != 1 ||
-        !hotkeys.contains(data['shortcut']) ||
         monitored.any((s) => !RegExp(r'^[0-9a-f]{64}$').hasMatch(s))) {
       throw const FormatException();
     }
@@ -54,7 +50,6 @@ class DesktopSettings {
       theme: ThemeMode.values.byName(data['theme'] as String),
       background: data['background'] as bool,
       autoCheck: data['autoCheck'] as bool,
-      shortcut: data['shortcut'] as String,
       monitored: monitored,
     );
   }
@@ -63,7 +58,6 @@ class DesktopSettings {
     'theme': theme.name,
     'background': background,
     'autoCheck': autoCheck,
-    'shortcut': shortcut,
     'monitored': monitored.toList(),
   };
 }
@@ -135,15 +129,14 @@ class ReleaseInfo {
 
   // Construct all links locally. The release payload never supplies a URL.
   String link({bool? zip, required bool windows}) {
-    const root = 'https://github.com/mmddz886/MuxWing/releases';
     final file = windows
         ? (zip == true
               ? 'MuxWing-Windows-x64.zip'
               : 'MuxWing-Windows-x64-Setup.exe')
         : (zip == true ? 'MuxWing-macOS.zip' : 'MuxWing-macOS.dmg');
     return zip != null && assets.contains(file)
-        ? '$root/download/$version/$file'
-        : '$root/tag/$version';
+        ? '$releaseHistoryUrl/download/$version/$file'
+        : '$releaseHistoryUrl/tag/$version';
   }
 }
 

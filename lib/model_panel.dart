@@ -12,11 +12,17 @@ extension _ModelPanel on _HomeState {
     await _openModels(p, loadMissing: loadMissing);
   }
 
-  Future<void> _openModels(Profile p, {bool loadMissing = true}) async {
+  Future<void> _openModels(
+    Profile p, {
+    bool loadMissing = true,
+    bool keepSettingsParent = false,
+  }) async {
     reset();
     base = p;
     loadingModels = true;
-    if (!await show(Panel.models)) return;
+    if (!await show(Panel.models, keepSettingsParent: keepSettingsParent)) {
+      return;
+    }
     await _readModels(p, loadMissing: loadMissing);
   }
 
@@ -58,8 +64,9 @@ extension _ModelPanel on _HomeState {
         final next = await cache.refresh(p, key, check);
         if (current()) modelList = next;
       }
-    } catch (e) {
+    } catch (e, stack) {
       if (current()) {
+        recordFailure('models.read', e, stack);
         if (modelProbe?.accessDenied == true) modelList = null;
         modelError = message(e);
       }
@@ -88,7 +95,8 @@ extension _ModelPanel on _HomeState {
         modelList = next;
         modelCounts[base.id] = next.count;
       });
-    } catch (_) {
+    } catch (error, stack) {
+      recordFailure('models.saveSelection', error, stack);
       update(() => modelError = '未能保存勾选，请检查本地目录权限。');
     }
   }

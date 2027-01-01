@@ -1,5 +1,4 @@
 import Cocoa
-import Carbon.HIToolbox
 import ServiceManagement
 import FlutterMacOS
 
@@ -8,57 +7,13 @@ enum PaneSize {
   static let panel: CGFloat = 397
   static let fullWidth = list + panel
   static let titleBar: CGFloat = 28
+  static let height: CGFloat = 612
+  static let minimumWidth: CGFloat = 640
+  static let minimumHeight: CGFloat = 480
 }
 
 class MainFlutterWindow: NSWindow, NSMenuDelegate {
   private var channel: FlutterMethodChannel!
-  private var shortcut: EventHotKeyRef?
-  private var shortcutHandler: EventHandlerRef?
-  private var shortcutName = ""
-
-  private func setShortcut(_ key: String) throws {
-    if key == shortcutName { return }
-    var next: EventHotKeyRef?
-    if !key.isEmpty {
-      let codes = ["M": kVK_ANSI_M, "J": kVK_ANSI_J, "K": kVK_ANSI_K]
-      let failure = NSError(domain: "MuxWing", code: 1, userInfo: [
-        NSLocalizedDescriptionKey: "无法注册快捷键，可能已被占用，请换一个。"
-      ])
-      guard let code = codes[key] else { throw failure }
-      if shortcutHandler == nil {
-        var type = EventTypeSpec(eventClass: OSType(kEventClassKeyboard),
-                                 eventKind: UInt32(kEventHotKeyPressed))
-        let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, data in
-          var id = EventHotKeyID()
-          guard let data, let event,
-            GetEventParameter(event, EventParamName(kEventParamDirectObject),
-              EventParamType(typeEventHotKeyID), nil, MemoryLayout<EventHotKeyID>.size,
-              nil, &id) == noErr, id.signature == 0x4d785767
-          else { return OSStatus(eventNotHandledErr) }
-          let window = Unmanaged<MainFlutterWindow>.fromOpaque(data).takeUnretainedValue()
-          DispatchQueue.main.async {
-            window.channel.invokeMethod("trayAction", arguments: "quick")
-          }
-          return noErr
-        }, 1, &type, Unmanaged.passUnretained(self).toOpaque(), &shortcutHandler)
-        guard status == noErr else { throw failure }
-      }
-      let id = EventHotKeyID(signature: 0x4d785767, id: UInt32(code))
-      guard RegisterEventHotKey(UInt32(code), UInt32(controlKey | optionKey), id,
-        GetApplicationEventTarget(), 0, &next) == noErr else { throw failure }
-    }
-    if let shortcut { UnregisterEventHotKey(shortcut) }
-    shortcut = next
-    shortcutName = key
-  }
-
-  @objc private func removeShortcuts() {
-    if let shortcut { UnregisterEventHotKey(shortcut) }
-    if let shortcutHandler { RemoveEventHandler(shortcutHandler) }
-    shortcut = nil
-    shortcutHandler = nil
-  }
-
   private var tray: NSStatusItem!
   private var trayItems: [[String: Any]] = [
     ["title": "显示主窗口", "action": "show"],
@@ -72,8 +27,7 @@ class MainFlutterWindow: NSWindow, NSMenuDelegate {
   private var quitState = QuitState.idle
   override func awakeFromNib() {
     let controller = FlutterViewController()
-    // FlutterView has its own black backing color, independent of NSWindow.
-    // Match the drawer surface while the first expanded frame is in flight.
+    // FlutterView has its own backing color, independent of NSWindow.
     controller.backgroundColor = NSColor(name: nil) { appearance in
       appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         ? NSColor(srgbRed: 37.0 / 255, green: 38.0 / 255, blue: 42.0 / 255, alpha: 1)
@@ -93,13 +47,22 @@ class MainFlutterWindow: NSWindow, NSMenuDelegate {
     isMovableByWindowBackground = true
     styleMask.insert([.resizable, .fullSizeContentView])
     collectionBehavior.insert(.fullScreenPrimary)
-    contentMinSize = NSSize(width: PaneSize.list, height: 480)
+    let available = (screen ?? NSScreen.main)?.visibleFrame.size
+      ?? NSSize(width: PaneSize.fullWidth, height: PaneSize.height)
+    let availableWidth = max(1, available.width - 12)
+    let availableHeight = max(1, available.height - 12)
+    contentMinSize = NSSize(
+      width: min(PaneSize.minimumWidth, availableWidth),
+      height: min(PaneSize.minimumHeight, availableHeight))
     setContentSize(
-      NSSize(width: PaneSize.list, height: min(612, (screen?.visibleFrame.height ?? 800) - 12)))
-    // Keep the backing surface stationary while AppKit reveals the second pane.
+      NSSize(
+        width: min(PaneSize.fullWidth, availableWidth),
+        height: min(PaneSize.height, availableHeight)))
+    // The home and settings workspaces share the same native window.
     let stage = controller.view
     stage.autoresizingMask = []
-    stage.frame = NSRect(x: 0, y: 0, width: PaneSize.fullWidth, height: clip.bounds.height - PaneSize.titleBar)
+    stage.frame = NSRect(
+      x: 0, y: 0, width: clip.bounds.width, height: max(0, clip.bounds.height - PaneSize.titleBar))
     clip.addSubview(stage)
     RegisterGeneratedPlugins(registry: controller)
     motion = PanelMotion(self, stage: stage) { [weak self] _ in
@@ -120,8 +83,6 @@ class MainFlutterWindow: NSWindow, NSMenuDelegate {
       self?.channel.invokeMethod("fitWindow", arguments: fit)
     }
     let notifications = NotificationCenter.default
-    notifications.addObserver(self, selector: #selector(removeShortcuts),
-      name: NSApplication.willTerminateNotification, object: nil)
     for name in [NSWindow.didResizeNotification, NSWindow.didEnterFullScreenNotification,
                  NSWindow.didExitFullScreenNotification] {
       notifications.addObserver(self, selector: #selector(syncWindowSize(_:)), name: name, object: self)
@@ -143,10 +104,6 @@ class MainFlutterWindow: NSWindow, NSMenuDelegate {
             }
             result(nil)
             return
-          case "hotkey":
-            try self?.setShortcut(args["key"] as? String ?? "")
-            result(nil)
-            return
           case "login":
             let login = SMAppService.mainApp
             if let enabled = args["enabled"] as? Bool {
@@ -162,7 +119,9 @@ class MainFlutterWindow: NSWindow, NSMenuDelegate {
             return
           case "openRelease":
             guard let link = args["url"] as? String,
-              link.hasPrefix("https://github.com/mmddz886/MuxWing/releases/"),
+              link == "https://github.com/mmddz886/MuxWing" ||
+                link == "https://github.com/mmddz886/MuxWing/releases" ||
+                link.hasPrefix("https://github.com/mmddz886/MuxWing/releases/"),
               let url = URL(string: link), NSWorkspace.shared.open(url)
             else {
               result(FlutterError(code: "browser", message: "无法打开浏览器。", details: nil))

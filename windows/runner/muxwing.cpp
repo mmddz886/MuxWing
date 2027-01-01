@@ -236,29 +236,19 @@ void RegisterMuxWing(HWND hwnd, Channel* channel, PanelMotion* motion,
       V(Map{{V("title"), V("显示主窗口")}, {V("action"), V("show")}}),
       V(Map{{V("title"), V("退出 MuxWing")}, {V("action"), V("quit")}})};
   TrayIcon(hwnd, NIM_ADD);
-  channel->SetMethodCallHandler([hwnd, motion, tray_items, shortcut = 0](const flutter::MethodCall<V>& call,
-                                       std::unique_ptr<flutter::MethodResult<V>> reply) mutable {
+  channel->SetMethodCallHandler([hwnd, motion, tray_items](const flutter::MethodCall<V>& call,
+                                       std::unique_ptr<flutter::MethodResult<V>> reply) {
     const auto& method = call.method_name();
     const auto& args = std::get<Map>(*call.arguments());
     if (method == "login") {
       return LoginItem(args, reply.get());
     } else if (method == "appearance") {
       Win32Window::SetAppearance(hwnd, std::get<std::string>(args.at(V("theme"))));
-    } else if (method == "hotkey") {
-      const auto& key = std::get<std::string>(args.at(V("key")));
-      if (!key.empty() && key != "M" && key != "K" && key != "J")
-        return reply->Error("hotkey", "无效的快捷键。");
-      const int next = key.empty() ? 0 : key.front();
-      if (next != shortcut) {
-        if (next && !RegisterHotKey(hwnd, kQuickKey + next,
-            MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, static_cast<UINT>(next)))
-          return reply->Error("hotkey", "快捷键已被占用，请换一个。");
-        if (shortcut) UnregisterHotKey(hwnd, kQuickKey + shortcut);
-        shortcut = next;
-      }
     } else if (method == "openRelease") {
       const auto url = Wide(std::get<std::string>(args.at(V("url"))));
-      if (url.rfind(L"https://github.com/mmddz886/MuxWing/releases/", 0) != 0 ||
+      if ((url != L"https://github.com/mmddz886/MuxWing" &&
+           url != L"https://github.com/mmddz886/MuxWing/releases" &&
+           url.rfind(L"https://github.com/mmddz886/MuxWing/releases/", 0) != 0) ||
           reinterpret_cast<INT_PTR>(ShellExecuteW(hwnd, L"open", url.c_str(), nullptr,
               nullptr, SW_SHOWNORMAL)) <= 32)
         return reply->Error("browser", "无法打开浏览器。");

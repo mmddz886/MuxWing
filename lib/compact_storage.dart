@@ -44,3 +44,18 @@ File compactFile(Directory root, String name) {
   }
   return file;
 }
+
+// The run comes from a launch record. Never interpret it as a relative path.
+Directory statusDirectory(Directory root, String run, {bool create = false}) {
+  if (!RegExp(r'^[a-zA-Z0-9_-]{1,128}$').hasMatch(run)) {
+    throw const FormatException('无效的运行编号');
+  }
+  final parent = Directory(path.join(root.path, 'status'));
+  final dir = Directory(path.join(parent.path, run));
+  for (final d in [parent, dir]) {
+    if (!_exists(d.path, FileSystemEntityType.directory) && create) {
+      d.createSync();
+    }
+  }
+  return dir;
+}

@@ -51,12 +51,6 @@ void setup(WidgetTester t) {
   addTearDown(t.view.resetDevicePixelRatio);
 }
 
-Future<void> tool(WidgetTester t, String name) async {
-  await openToolsMenu(t);
-  await t.tap(find.text(name));
-  await t.pumpAndSettle();
-}
-
 void main() {
   testWidgets('填写密码后必须通过校验，只加密备份选中配置已有的密钥', (t) async {
     setup(t);
@@ -91,7 +85,7 @@ void main() {
       }, fixedStage: true),
     );
     await t.pumpAndSettle();
-    await tool(t, '备份与恢复');
+    await openSettingsTool(t, '备份与恢复');
     expect(find.text('加密并包含 API Key'), findsNothing);
     await t.tap(find.byType(Checkbox).last);
     await t.pumpAndSettle();
@@ -179,7 +173,7 @@ void main() {
       }, fixedStage: true),
     );
     await t.pumpAndSettle();
-    await tool(t, '备份与恢复');
+    await openSettingsTool(t, '备份与恢复');
     Future<void> openWarning() async {
       for (final name in ['导出所选配置', '不加密导出']) {
         await t.tap(find.text(name));
@@ -331,7 +325,7 @@ void main() {
           }),
         );
         await t.pumpAndSettle();
-        await tool(t, '备份与恢复');
+        await openSettingsTool(t, '备份与恢复');
         Future<void> select(String name) async {
           await t.runAsync(() async {
             await t.tap(find.text(name));
@@ -459,7 +453,7 @@ void main() {
     expect(find.text('本次跳过'), findsOneWidget);
     await t.tap(find.text('取消'));
     await t.pumpAndSettle();
-    await tool(t, 'API 测速');
+    await openSettingsTool(t, '生成测速');
     expect(find.text('全部测速（1）'), findsOneWidget);
     expect(methods, isNot(contains('resolve')));
     expect(methods, isNot(contains('shared')));
@@ -495,7 +489,7 @@ void main() {
     );
     await t.pumpAndSettle();
     expect(find.textContaining('无法读取分组'), findsOneWidget);
-    await tool(t, 'API 测速');
+    await openSettingsTool(t, '生成测速');
     expect(find.text('全部测速（0）'), findsOneWidget);
 
     await t.pumpWidget(const SizedBox());

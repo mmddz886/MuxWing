@@ -84,24 +84,40 @@ String endpoint(String raw) {
   }
 }
 
+enum CompactMode { count, context, hybrid, adaptive }
+
 class CompactOptions {
+  final CompactMode mode;
+  final int percent;
   final int threshold;
   final bool resume;
+  // Absent in older settings, where one switch controlled both behaviors.
+  final bool? midTask;
+  bool get midTaskEnabled => midTask ?? resume;
   // Preserve the Windows 1.0.0 display preference across backup and restore.
   final bool? overlay;
   const CompactOptions({
     this.threshold = 90,
+    this.mode = CompactMode.adaptive,
+    this.percent = 80,
     this.resume = false,
+    this.midTask,
     this.overlay,
   });
   factory CompactOptions.from(Map m) => CompactOptions(
     threshold: m['threshold'],
+    mode: CompactMode.values.byName(m['mode'] ?? 'count'),
+    percent: (m['percent'] as int? ?? 80).clamp(1, 95),
     resume: m['resume'],
+    midTask: m['midTask'] as bool?,
     overlay: m['overlay'] is bool ? m['overlay'] : null,
   );
   Json toJson() => {
     'threshold': threshold,
+    if (mode != CompactMode.count) 'mode': mode.name,
+    if (percent != 80) 'percent': percent,
     'resume': resume,
+    if (midTask != null) 'midTask': midTask,
     if (overlay != null) 'overlay': overlay,
   };
 }

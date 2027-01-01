@@ -5,116 +5,25 @@ typedef _GroupDrop = ({_GroupItem item, bool after, bool reorder});
 
 const _tools = {
   Panel.groups: ('配置分组', Icons.folder_open_rounded, blue),
-  Panel.health: ('API 健康监测', Icons.monitor_heart_outlined, Color(0xffd9546d)),
-  Panel.speed: ('API 测速', Icons.speed_rounded, Color(0xff008b78)),
+  Panel.health: ('连接检测', Icons.monitor_heart_outlined, Color(0xffd9546d)),
+  Panel.speed: ('生成测速', Icons.speed_rounded, Color(0xff008b78)),
   Panel.usage: ('用量统计', Icons.bar_chart_rounded, Color(0xff7951cd)),
   Panel.backup: (
     '备份与恢复',
     Icons.settings_backup_restore_rounded,
     Color(0xffc36a13),
   ),
+  Panel.copy: ('导入聊天', Icons.save_alt_rounded, blue),
+  Panel.batchDelete: ('批量删除', Icons.delete_outline_rounded, blue),
 };
 
 extension _ToolsPanel on _HomeState {
-  Widget toolsMenu() {
-    final width =
-        156 +
-        5 * (MediaQuery.textScalerOf(context).scale(13) - 13).clamp(0.0, 20.0);
-    final textStyle = label.copyWith(
-      fontFamily: theme.textTheme.labelLarge?.fontFamily,
-    );
-    final rowStyle = MenuItemButton.styleFrom(
-      textStyle: textStyle,
-      foregroundColor: fg,
-      overlayColor: accent,
-      visualDensity: VisualDensity.standard,
-      minimumSize: const Size(0, 38),
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-    );
-    return MenuAnchor(
-      controller: toolsController,
-      childFocusNode: toolsFocus,
-      consumeOutsideTap: true,
-      crossAxisUnconstrained: false,
-      alignmentOffset: Offset(-width / 2, 6),
-      style: MenuStyle(
-        alignment: Alignment.bottomCenter,
-        fixedSize: WidgetStatePropertyAll(Size.fromWidth(width)),
-        padding: const WidgetStatePropertyAll(EdgeInsets.all(5)),
-        backgroundColor: WidgetStatePropertyAll(surface),
-        elevation: const WidgetStatePropertyAll(8),
-        shadowColor: WidgetStatePropertyAll(
-          dark ? Colors.black54 : const Color(0x38203050),
-        ),
-        side: WidgetStatePropertyAll(BorderSide(color: edge, width: .7)),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
-        ),
-      ),
-      menuChildren: [
-        for (final e in _tools.entries)
-          MenuItemButton(
-            style: rowStyle,
-            onPressed: () => openTool(e.key),
-            leadingIcon: Container(
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(
-                color: e.value.$3.withValues(alpha: dark ? .22 : .10),
-                borderRadius: BorderRadius.circular(7),
-              ),
-              child: Icon(
-                e.value.$2,
-                size: 16,
-                color: dark
-                    ? Color.lerp(e.value.$3, Colors.white, .4)
-                    : e.value.$3,
-              ),
-            ),
-            child: Text(e.value.$1),
-          ),
-      ],
-      builder: (context, controller, _) {
-        final open = controller.isOpen;
-        return Tooltip(
-          message: '配置工具',
-          child: TextButton(
-            focusNode: toolsFocus,
-            onPressed: open ? controller.close : () => controller.open(),
-            style: TextButton.styleFrom(
-              textStyle: textStyle,
-              foregroundColor: open ? accent : fg,
-              backgroundColor: open
-                  ? accent.withValues(alpha: dark ? .17 : .09)
-                  : null,
-              minimumSize: const Size(0, 32),
-              visualDensity: VisualDensity.standard,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(9),
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              spacing: 4,
-              children: [
-                const Icon(Icons.grid_view_rounded, size: 16),
-                const Text('工具'),
-                Icon(
-                  open ? Icons.expand_less : Icons.expand_more,
-                  size: 15,
-                  color: open ? accent : muted,
-                ),
-              ],
-            ),
-          ),
-        );
-      },
-    );
-  }
-
   Future<void> openTool(Panel next) async {
+    if (next == Panel.copy || next == Panel.batchDelete) {
+      if (testing || busy.isNotEmpty) return;
+      await history(next == Panel.batchDelete);
+      return;
+    }
     if (!loaded || testing || !await leave() || !mounted) return;
     reset();
     if (next == Panel.backup) {
@@ -162,7 +71,9 @@ extension _ToolsPanel on _HomeState {
         ),
       Expanded(
         child: CustomScrollView(
-          key: ValueKey(current),
+          key: current == Panel.settings
+              ? const PageStorageKey(Panel.settings)
+              : ValueKey(current),
           slivers: [
             SliverPadding(
               padding: EdgeInsets.fromLTRB(

@@ -57,19 +57,13 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  if (motion_.HandleMessage(message, wparam)) return 0;
+  if (motion_.HandleMessage(message, wparam, lparam)) return 0;
   static const UINT taskbar = RegisterWindowMessageW(L"TaskbarCreated");
   if (message == taskbar) TrayIcon(hwnd, NIM_ADD);
   if (message == WM_DESTROY) {
-    for (const int key : {'M', 'J', 'K'}) UnregisterHotKey(hwnd, kQuickKey + key);
     TrayIcon(hwnd, NIM_DELETE);
   }
   if (channel_) {
-    if (message == WM_HOTKEY && wparam >= kQuickKey && wparam < kQuickKey + 128) {
-      channel_->InvokeMethod("trayAction",
-          std::make_unique<flutter::EncodableValue>(std::string("quick")));
-      return 0;
-    }
     if (message == kTray) {
       TrayClick(hwnd, channel_.get(), lparam, tray_items_);
       return 0;

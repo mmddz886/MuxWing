@@ -26,7 +26,6 @@ void main() {
     expect(defaults.background, isTrue);
     expect(defaults.autoCheck, isTrue);
     expect(defaults.monitored, isEmpty);
-    expect(defaults.shortcut, isEmpty);
     expect(store.file.existsSync(), isFalse);
     final p = sample('个人');
     final id = monitorId(p);
@@ -40,9 +39,7 @@ void main() {
       monitorId(Profile.from({...p.toJson(), 'keyID': uuid()})),
       isNot(id),
     );
-    store.save(
-      defaults.copyWith(monitored: {id}, theme: ThemeMode.dark, shortcut: 'J'),
-    );
+    store.save(defaults.copyWith(monitored: {id}, theme: ThemeMode.dark));
     expect(DesktopStore(root).load().monitored, {id});
     final raw = store.file.readAsStringSync();
     for (final secret in [p.id, p.url, p.keyID!, p.name]) {
@@ -53,6 +50,34 @@ void main() {
     expect(DesktopStore(root).load, throwsFormatException);
     expect(store.file.readAsStringSync(), '{broken');
     expect(old.readAsStringSync(), 'unchanged');
+  });
+
+  test('旧版快捷键设置被忽略，其余桌面设置继续加载和保存', () {
+    final store = DesktopStore(tempRoot());
+    final id = monitorId(sample('旧配置'));
+    store.file.writeAsStringSync(
+      jsonEncode({
+        'schema': 1,
+        'theme': 'dark',
+        'background': false,
+        'autoCheck': false,
+        'shortcut': 'K',
+        'monitored': [id],
+      }),
+    );
+    final settings = store.load();
+    expect(settings.theme, ThemeMode.dark);
+    expect(settings.background, isFalse);
+    expect(settings.autoCheck, isFalse);
+    expect(settings.monitored, {id});
+    store.save(settings.copyWith(background: true));
+    final saved = jsonDecode(store.file.readAsStringSync()) as Map;
+    expect(saved.containsKey('shortcut'), isFalse);
+    final reloaded = DesktopStore(store.file.parent.path).load();
+    expect(reloaded.theme, ThemeMode.dark);
+    expect(reloaded.background, isTrue);
+    expect(reloaded.autoCheck, isFalse);
+    expect(reloaded.monitored, {id});
   });
 
   test('更新仅接受数字正式版，按平台匹配安装包和压缩包，缺件时回到发布页', () {
@@ -181,10 +206,10 @@ void main() {
         return a;
       },
     );
-    for (final m in ['hotkey', 'login', 'openRelease']) {
-      final args = {'key': 'M'};
+    for (final m in ['login', 'openRelease']) {
+      final args = {'enabled': true};
       expect(await host.call(m, args), args);
     }
-    expect(calls, ['hotkey', 'login', 'openRelease']);
+    expect(calls, ['login', 'openRelease']);
   });
 }

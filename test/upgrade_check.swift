@@ -16,6 +16,18 @@ private struct InterleavingVault: SecretVault {
 
 @main struct UpgradeCheck {
     static func main() throws {
+        for resume in [false, true] {
+            let data = Data("{\"threshold\":90,\"resume\":\(resume)}".utf8)
+            let legacyOptions = try JSONDecoder().decode(CompactOptions.self, from: data)
+            precondition(legacyOptions.midTask == nil && legacyOptions.midTaskEnabled == resume)
+            precondition(legacyOptions.mode == nil)
+        }
+        let pauseOptions = CompactOptions(threshold: 80, resume: false, midTask: true)
+        let roundTrip = try JSONDecoder().decode(CompactOptions.self, from: JSONEncoder().encode(pauseOptions))
+        precondition(roundTrip.midTaskEnabled && !roundTrip.resume)
+        precondition(pauseOptions.mode == "adaptive" && roundTrip.mode == "adaptive")
+        let explicitOff = CompactOptions(threshold: 80, resume: true, midTask: false)
+        precondition(!explicitOff.midTaskEnabled)
         let fm = FileManager.default
         let support = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         defer { try? fm.removeItem(at: support) }

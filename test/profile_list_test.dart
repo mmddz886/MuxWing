@@ -73,7 +73,7 @@ void main() {
     await move('开发甲', 76);
     expect(order(), ['生产甲', '开发乙', '开发甲', '生产乙', '开发丙']);
     expect(tester.getCenter(find.text('官方订阅')), official);
-    expect(find.text('选择模型'), findsNothing);
+    expect(find.byTooltip('刷新模型列表'), findsNothing);
     expect(calls, isNot(contains('resolve')));
     await tester.enterText(find.byType(TextField), '开发');
     await tester.pumpAndSettle();
@@ -83,8 +83,9 @@ void main() {
     expect(order(), ['生产甲', '开发丙', '开发乙', '生产乙', '开发甲']);
     await editProfile(tester, '开发乙');
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField).at(1), '未保存的名称');
-    await move('开发乙', -76);
+    await tester.enterText(find.byType(TextField).first, '未保存的名称');
+    expect(find.text('开发丙'), findsNothing);
+    await tester.pump(const Duration(seconds: 4));
     expect(find.text('未保存的名称'), findsOneWidget);
     expect(find.byType(AlertDialog), findsNothing);
     expect(calls, isNot(contains('save')));
@@ -100,7 +101,7 @@ void main() {
       ),
     );
     await start();
-    expect(order(), ['开发乙', '开发丙', '生产乙', '开发甲', '新配置']);
+    expect(order(), ['开发丙', '开发乙', '生产乙', '开发甲', '新配置']);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -153,7 +154,7 @@ void main() {
     await tester.tap(item);
     await tester.pumpAndSettle();
     expect(find.text('选择模型'), findsOneWidget);
-    expect(find.text('站点0'), findsNWidgets(2));
+    expect(find.text('站点0'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
 
@@ -210,7 +211,7 @@ void main() {
       await tester.pump();
       await tester.pump();
       expect(find.text('选择模型'), findsOneWidget);
-      expect(find.text('读取中…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
       expect(find.text('未读取'), findsNothing);
       expect(find.text('正在保存…'), findsNothing);
       expect(find.byType(AlertDialog), findsNothing);
@@ -220,32 +221,38 @@ void main() {
       await tester.pumpAndSettle();
       expect(actions, isNot(contains('closed')));
       expect(actions, isNot(contains('launch')));
-      expect(find.byTooltip('打开新站点'), findsOneWidget);
+      expect(find.byTooltip('打开新站点'), findsNothing);
       if (code == 200) {
-        expect(find.text('0 / 1'), findsOneWidget);
+        expect(
+          ModelCache(dir.path).countHint(Profile.from(saved!))?.selected,
+          0,
+        );
         expect(find.text('已选 0 / 1'), findsOneWidget);
         expect(find.text('demo-chat'), findsOneWidget);
         expect(tester.widget<Checkbox>(find.byType(Checkbox)).value, false);
         await tester.tap(find.text('完成'));
         await tester.pumpAndSettle();
         expect(find.text('0 / 1'), findsOneWidget);
+        expect(find.byTooltip('编辑新站点').hitTestable(), findsOneWidget);
         await editProfile(tester, '新站点');
         await tester.pumpAndSettle();
         await tester.tap(find.text('保存'));
         await tester.pumpAndSettle();
         expect(find.text('选择模型'), findsNothing);
         expect(find.text('编辑配置'), findsNothing);
+        expect(find.byTooltip('编辑新站点').hitTestable(), findsOneWidget);
+        expect(actions, isNot(contains('closed')));
         expect(server.requests, hasLength(1));
       } else {
         expect(find.textContaining('HTTP 401'), findsOneWidget);
         expect(find.byTooltip('刷新模型列表'), findsOneWidget);
         expect(find.text('选择模型'), findsOneWidget);
-        expect(find.text('读取失败'), findsOneWidget);
+        expect(find.textContaining('HTTP 401'), findsOneWidget);
         server.response = Completer<HttpClientResponse>()
           ..complete(FakeHttpResponse(200));
         await tester.tap(find.text('重新读取'));
         await tester.pumpAndSettle();
-        expect(find.text('0 / 1'), findsOneWidget);
+        expect(find.text('已选 0 / 1'), findsOneWidget);
         expect(find.textContaining('HTTP 401'), findsNothing);
         expect(server.requests, hasLength(2));
         expect(actions.where((action) => action == 'save'), hasLength(1));
@@ -254,7 +261,7 @@ void main() {
     });
   }
 
-  testWidgets('首次打开已选模型的 API 只用保存的配置，保留右侧未保存的编辑', (tester) async {
+  testWidgets('编辑草稿离开时确认，首次打开 API 只用保存的配置', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(913, 584);
     addTearDown(tester.view.resetPhysicalSize);
@@ -303,6 +310,11 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
     await editProfile(tester, '测试');
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '草稿');
+    await tester.tap(find.text('返回主页'));
+    await tester.pumpAndSettle();
+    expect(find.text('放弃还没保存的修改？'), findsOneWidget);
+    await tester.tap(find.text('放弃修改'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('打开测试'));
     await tester.pumpAndSettle();
     expect(find.text('使用「测试」打开 Codex？'), findsOneWidget);
@@ -317,8 +329,9 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
     expect(launch?['revision'], p.revision);
     expect(launch?['selectedModel'], 'demo');
     await tester.pumpAndSettle();
-    expect(find.text('编辑配置'), findsOneWidget);
-    expect(find.text('草稿'), findsOneWidget);
+    expect(find.text('编辑配置'), findsNothing);
+    expect(find.text('草稿'), findsNothing);
+    expect(find.byTooltip('打开测试'), findsOneWidget);
     expect(calls, isNot(contains('save')));
     expect(calls, isNot(contains('hide')));
     await tester.pumpWidget(const SizedBox());
@@ -363,15 +376,9 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       );
       await tester.pumpAndSettle();
       expect(find.text('全部'), findsNothing);
-      await tester.tap(find.text('评审'));
-      await tester.pumpAndSettle();
-      for (final (index, hint, query) in [
-        (0, '搜索名称或端点', '日常'),
-        (1, '筛选模型', 'ASTRA'),
-      ]) {
-        final search = find.byIcon(Icons.search).at(index);
-        final field = find.byType(TextField).at(index);
-        final y = tester.getCenter(search).dy;
+      Future<void> checkSearch(String hint, String query) async {
+        final field = find.byType(TextField);
+        final y = tester.getCenter(find.byIcon(Icons.search)).dy;
         void centered(Finder part) =>
             expect(tester.getCenter(part).dy, closeTo(y, .5), reason: hint);
         centered(find.text(hint));
@@ -384,26 +391,34 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
           find.descendant(of: field, matching: find.byType(EditableText)),
         );
         centered(find.byIcon(Icons.cancel));
-        if (index == 1) {
-          expect(find.text('astra'), findsOneWidget);
-          expect(find.text('sol'), findsNothing);
-        }
         await tester.tap(find.byIcon(Icons.cancel));
         await tester.pumpAndSettle();
         centered(find.text(hint));
         expect(find.byIcon(Icons.cancel), findsNothing);
       }
+
+      await checkSearch('搜索名称或端点', '日常');
+      await tester.tap(find.text('评审'));
+      await tester.pumpAndSettle();
+      expect(find.text('搜索名称或端点'), findsNothing);
+      await checkSearch('筛选模型', 'ASTRA');
+      await tester.enterText(find.byType(TextField), 'ASTRA');
+      await tester.pumpAndSettle();
+      expect(find.text('astra'), findsOneWidget);
+      expect(find.text('sol'), findsNothing);
+      await tester.tap(find.byIcon(Icons.cancel));
+      await tester.pumpAndSettle();
       expect(find.text('sol'), findsOneWidget);
+      await tester.tap(find.text('返回主页'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('日常'));
       await tester.pumpAndSettle();
-      expect(find.text('筛选模型'), findsOneWidget);
-      await tester.enterText(find.byType(TextField).last, 'astra');
+      await tester.enterText(find.byType(TextField), 'astra');
       await tester.pumpAndSettle();
       expect(find.text('没有匹配的模型'), findsOneWidget);
       await tester.tap(find.byIcon(Icons.cancel));
       await tester.pumpAndSettle();
       expect(find.text('solo'), findsOneWidget);
-      expect(find.text('筛选模型'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
     }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
   }
@@ -467,11 +482,11 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       actionColor(open),
       Theme.of(tester.element(open)).colorScheme.primary,
     );
-    expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+    expect(find.byTooltip('刷新模型列表'), findsNothing);
     await tap(find.text('0 / 15').first);
     expect(find.text('已选 0 / 15'), findsOneWidget);
     await tap(find.text('test-model-2'));
-    expect(find.text('1 / 15'), findsOneWidget);
+    expect(find.text('已选 1 / 15'), findsOneWidget);
     expect(cache.selection(profiles.first, 'demo-key')?.ids, ['test-model-2']);
     await tester.enterText(find.byType(TextField), 'model-14');
     await tester.pumpAndSettle();
@@ -481,20 +496,20 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       'test-model-2',
       'test-model-14',
     ]);
+    await tap(find.text('返回主页'));
     await tap(find.text('开发'));
     expect(find.text('已选 0 / 15'), findsOneWidget);
     await tap(find.text('完成'));
     expect(find.text('2 / 15'), findsOneWidget);
     expect(find.text('0 / 15'), findsOneWidget);
-    await tap(find.text('日常'));
+    await tap(find.byTooltip('选择日常的模型'));
     expect(find.text('已选 2 / 15'), findsOneWidget);
     await editProfile(tester, '日常');
     expect(find.text('编辑配置'), findsOneWidget);
-    await tap(find.byTooltip('打开开发'));
-    expect(find.text('编辑配置'), findsOneWidget);
+    expect(find.byTooltip('打开开发'), findsNothing);
     expect(find.byTooltip('删除配置「日常」'), findsOneWidget);
-    expect(find.textContaining('勾选模型'), findsOneWidget);
     await tap(find.text('取消'));
+    await tap(find.text('返回主页'));
     await tap(find.byTooltip('打开开发'));
     expect(find.text('已选 0 / 15'), findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -527,7 +542,7 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       }, fixedStage: true),
     );
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.refresh_rounded), findsNothing);
+    expect(find.byTooltip('刷新模型列表'), findsNothing);
     expect(find.text('未读取'), findsOneWidget);
     await tester.tap(find.text('预览'));
     await tester.pumpAndSettle();
@@ -543,11 +558,11 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
     await tester.tap(refresh);
     await tester.pumpAndSettle();
     expect(find.text('已选 1 / 3'), findsOneWidget);
-    expect(find.text('1 / 3'), findsOneWidget);
+    expect(find.text('已选 1 / 3'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
   for (final ratio in [1.0, 1.25]) {
-    testWidgets('API 配置常显，点击标题保留列表、搜索和草稿，缩放 $ratio', (tester) async {
+    testWidgets('主页 API 标题保留筛选，切换设置保护草稿且尺寸不变，缩放 $ratio', (tester) async {
       tester.view.devicePixelRatio = ratio;
       tester.view.physicalSize = Size(
         (913 * ratio).roundToDouble(),
@@ -590,45 +605,52 @@ echo '{"models":[{"slug":"demo","visibility":"list"}]}'
       final header = find.text('API 配置');
       final top = tester.getTopLeft(header);
       final scaffold = find.byType(Scaffold);
+      final initialSize = tester.getSize(scaffold);
       final apiButtons = find.widgetWithText(TextButton, '打开').hitTestable();
       expect(apiButtons, findsNWidgets(6));
       expect(find.text('打开').hitTestable(), findsNWidgets(8));
       expect(find.text('编辑'), findsNothing);
-      expect(find.text('未运行'), findsNothing);
-      expect(find.text('—'), findsNothing);
       await tap('API 配置');
-      expect(tester.getSize(scaffold), const Size(516, 584));
-      expect(apiButtons, findsNWidgets(6));
+      expect(tester.getSize(scaffold), initialSize);
       await tester.enterText(find.byType(TextField), '站点2');
       await tester.pumpAndSettle();
       await tap('API 配置');
-      expect(tester.getSize(scaffold), const Size(516, 584));
+      expect(tester.getSize(scaffold), initialSize);
       expect(tester.getTopLeft(header), top);
       expect(apiButtons, findsOneWidget);
-      expect(find.text('6'), findsOneWidget);
-      for (final item in ['官方订阅', '聚合订阅', '自动压缩', '导入聊天']) {
+      for (final item in ['官方订阅', '聚合订阅']) {
         expect(find.text(item).hitTestable(), findsOneWidget);
       }
-      await tester.tap(find.byTooltip('压缩设置'));
-      await tester.pumpAndSettle();
-      expect(find.text('保存').hitTestable(), findsOneWidget);
-      await tap('取消');
+      await openSettings(tester, page: 'compression');
+      expect(find.text('官方订阅'), findsNothing);
+      await openCompressionDetails(tester);
+      final mode = find.byKey(const ValueKey('compression-mode'));
+      await revealSettings(tester, mode);
+      expect(mode.hitTestable(), findsOneWidget);
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byTooltip('压缩设置'), findsNothing);
+      await tap('返回主页');
       expect(find.text('站点2'), findsNWidgets(2));
       expect(find.text('站点3'), findsNothing);
       await editProfile(tester, '站点2');
+      await tester.enterText(find.byType(TextField).first, '尚未保存');
+      await tester.tap(find.byKey(const ValueKey('settings-nav-profiles')));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField).at(1), '尚未保存');
-      await tap('API 配置');
-      expect(apiButtons, findsOneWidget);
+      expect(find.text('放弃还没保存的修改？'), findsOneWidget);
+      await tester.tap(find.widgetWithText(TextButton, '取消').last);
+      await tester.pumpAndSettle();
       expect(find.text('尚未保存'), findsOneWidget);
       expect(find.text('保存').hitTestable(), findsOneWidget);
       await tap('取消');
       await tap('放弃修改');
-      expect(tester.getSize(scaffold), const Size(516, 584));
+      expect(find.byTooltip('编辑站点2').hitTestable(), findsOneWidget);
+      expect(tester.getSize(scaffold), initialSize);
       await addProfile(tester);
       expect(find.text('API 端点'), findsOneWidget);
       await tap('取消');
-
+      expect(find.byTooltip('编辑站点2').hitTestable(), findsOneWidget);
+      await tap('返回主页');
+      expect(tester.getSize(scaffold), initialSize);
       await tester.enterText(find.byType(TextField), '');
       await tester.pumpAndSettle();
       expect(apiButtons, findsNWidgets(6));

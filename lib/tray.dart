@@ -49,7 +49,6 @@ extension _Tray on _HomeState {
             : summary,
       },
       {'title': '显示主窗口', 'action': 'show'},
-      {'title': '快捷切换', 'action': 'quick'},
       {},
       client('官方订阅', official, 'official'),
       client('聚合订阅', sharedWindow, 'shared'),
@@ -108,13 +107,9 @@ extension _Tray on _HomeState {
       await call('reveal');
       return;
     }
-    if (toolsController.isOpen) toolsController.close();
     trayBusy = trayNeedsWindow = true;
     try {
       switch (action) {
-        case 'quick':
-          await revealForTray();
-          if (mounted) await quickSwitch();
         case 'settings':
           await revealForTray();
           if (mounted) await openTool(Panel.settings);

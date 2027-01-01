@@ -1,4 +1,5 @@
-import 'dart:async';
+import 'dart:io';
+import 'package:muxwing/model_cache.dart';
 import 'dart:ui' as ui;
 
 import 'package:muxwing/main.dart';
@@ -42,7 +43,7 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      await tap(find.text('批量删除'));
+      await openSettingsTool(tester, '批量删除');
       final boxes = find.byType(Checkbox);
       Iterable<bool?> values() =>
           tester.widgetList<Checkbox>(boxes).map((box) => box.value);
@@ -112,20 +113,20 @@ void main() {
             .toRect();
         final y = paragraph.localToGlobal(first.center).dy;
         expect(
-          tester.getCenter(find.byIcon(icon)).dy,
+          tester.getCenter(find.byIcon(icon).last).dy,
           closeTo(y, .6),
           reason: start,
         );
       }
 
-      await tester.tap(find.text('批量删除'));
+      await openSettingsTool(tester, '批量删除');
       await tester.pumpAndSettle();
       check(Icons.delete_outline_rounded, '将删除所选 API 配置');
       check(Icons.lock_outline_rounded, '官方订阅和聚合订阅不受影响');
       expect(find.textContaining('聊天记录默认保留'), findsOneWidget);
-      await tester.tap(find.byTooltip('关闭面板'));
+      await returnToHome(tester);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('导入聊天'));
+      await openSettingsTool(tester, '导入聊天');
       await tester.pumpAndSettle();
       check(Icons.copy_outlined, '只复制未归档');
       check(Icons.sync, '导入后不会双向同步');
@@ -198,11 +199,13 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('配置行切换和收起编辑，点击运行状态切回客户端', (tester) async {
+  testWidgets('配置行边缘可打开模型，设置切换配置保护草稿，主页运行按钮切回客户端', (tester) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(913, 584);
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
+    final root = Directory.systemTemp.createTempSync('muxwing-row-');
+    addTearDown(() => root.deleteSync(recursive: true));
     final profiles = [
       for (final name in ['工作', '个人'])
         Profile(
@@ -213,25 +216,30 @@ void main() {
           keyID: uuid(),
         ),
     ];
+    for (final p in profiles) {
+      ModelCache(
+        root.path,
+      ).save(p, 'demo-1234-abcd', ModelList(['demo'], false));
+    }
     final live = profiles.last;
     final calls = <String>[];
-    final firstOpen = Completer<void>();
     Future<dynamic> host(String method, Json args) async {
       calls.add(method);
       switch (method) {
         case 'load':
-          return {'profiles': profiles.map((p) => p.toJson()).toList()};
+          return {
+            'profiles': profiles.map((p) => p.toJson()).toList(),
+            'compressionRoot': root.path,
+          };
         case 'poll':
           return {
             live.id: {'pid': 12, 'active': live.id},
           };
-        case 'panel':
-          if (args['open'] == true) await firstOpen.future;
-          return null;
         case 'resolve':
           return 'demo-1234-abcd';
         case 'launch':
           expect(args['id'], live.id);
+          expect(args['pid'], 12);
       }
       return null;
     }
@@ -241,15 +249,18 @@ void main() {
     final bounds = tester.getRect(
       find.ancestor(of: find.text('工作'), matching: find.byType(Ink)).first,
     );
-    await tester.tapAt(bounds.topCenter + const Offset(0, 3));
-    await tester.pump(const Duration(milliseconds: 32));
-    expect(find.text('选择模型'), findsOneWidget);
-    await tester.tapAt(bounds.bottomCenter - const Offset(0, 3));
-    await tester.pumpAndSettle();
-    firstOpen.complete();
-    await tester.pumpAndSettle();
-    expect(find.text('编辑配置'), findsNothing);
-    expect(calls, isNot(contains('resolve')));
+    for (final edge in [
+      bounds.topCenter + const Offset(0, 3),
+      bounds.bottomCenter - const Offset(0, 3),
+    ]) {
+      await tester.tapAt(edge);
+      await tester.pumpAndSettle();
+      expect(find.text('选择模型'), findsOneWidget);
+      expect(find.text('工作'), findsOneWidget);
+      await tester.tap(find.text('返回主页'));
+      await tester.pumpAndSettle();
+    }
+    expect(calls.where((m) => m == 'resolve'), hasLength(2));
     await editProfile(tester, '工作');
     expect(find.byTooltip('删除配置「工作」'), findsOneWidget);
     await tester.tap(find.byTooltip('返回设置'));
@@ -259,26 +270,24 @@ void main() {
     expect(find.byTooltip('删除配置「个人」'), findsOneWidget);
     expect(find.byTooltip('删除配置「工作」'), findsNothing);
     await tester.enterText(find.byType(TextField).first, '未保存');
-    await tester.tap(find.byTooltip('切回个人'));
-    await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('编辑配置'), findsOneWidget);
-    expect(find.text('未保存'), findsOneWidget);
-    expect(calls.where((m) => m == 'launch'), hasLength(1));
-    expect(calls, isNot(contains('save')));
-    await tester.tap(find.text('个人'));
+    expect(find.byTooltip('切回个人'), findsNothing);
+    await tester.tap(find.text('返回主页'));
     await tester.pumpAndSettle();
     expect(find.text('放弃还没保存的修改？'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, '取消').last);
+    await tester.pumpAndSettle();
+    expect(find.text('未保存'), findsOneWidget);
+    expect(calls, isNot(contains('launch')));
+    await tester.tap(find.text('返回主页'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('放弃修改'));
     await tester.pumpAndSettle();
-    expect(find.text('编辑配置'), findsNothing);
-    expect(calls.where((m) => m == 'launch'), hasLength(1));
-    expect(calls, isNot(contains('catalogCli')));
     await tester.tap(find.byTooltip('切回个人'));
     await tester.pumpAndSettle();
-    expect(calls.where((m) => m == 'launch'), hasLength(2));
-    expect(find.text('选择模型'), findsOneWidget);
-    expect(calls.where((m) => m == 'resolve'), hasLength(2));
+    expect(calls.where((m) => m == 'launch'), hasLength(1));
+    expect(calls, isNot(contains('save')));
+    expect(calls, isNot(contains('catalogCli')));
+    expect(find.text('官方订阅'), findsOneWidget);
     expect(find.text('编辑配置'), findsNothing);
     await tester.pumpWidget(const SizedBox());
   });
@@ -337,8 +346,11 @@ void main() {
       await tester.tapAt(point);
       await tester.pumpAndSettle();
       expect(find.text('新增配置'), findsOneWidget);
-      await checkFill();
-      await tester.tap(find.byTooltip('关闭面板'));
+      expect(
+        find.byKey(const ValueKey('settings-nav-profiles')),
+        findsOneWidget,
+      );
+      await returnToHome(tester);
       await tester.pumpAndSettle();
     }
     await tester.pumpWidget(const SizedBox());
