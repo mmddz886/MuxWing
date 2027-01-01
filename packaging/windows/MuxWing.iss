@@ -48,9 +48,10 @@ Name: "{userdesktop}\MuxWing"; Filename: "{app}\MuxWing.exe"; Tasks: desktopicon
 Filename: "{app}\MuxWing.exe"; Description: "启动 MuxWing"; Flags: nowait postinstall skipifsilent
 
 [Code]
-procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 const
   RunKey = 'Software\Microsoft\Windows\CurrentVersion\Run';
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 var
   Command: String;
 begin
