@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Version from pubspec.yaml (for example 2.2.0)'
+        description: 'Version from pubspec.yaml (for example 2.3.0)'
         required: true
         type: string
   push:

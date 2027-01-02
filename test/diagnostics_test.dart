@@ -56,7 +56,7 @@ void main() {
     addTearDown(() => FileSelectorPlatform.instance = old);
     await tester.runAsync(() async {
       final logs = DiagnosticsLog.shared;
-      await logs.initialize(root.path, version: '2.2.0');
+      await logs.initialize(root.path, version: '2.3.0');
       logs.registerSecrets(['diagnostic-ui-secret']);
       logs.record('example.failure', error: 'diagnostic-ui-secret');
       await logs.flush();
@@ -115,11 +115,11 @@ void main() {
     'startup version is retained when platform storage is unavailable',
     () async {
       final log = DiagnosticsLog();
-      log.setVersion('2.2.0');
+      log.setVersion('2.3.0');
       log.record('app.initializeDiagnostics', error: StateError('unavailable'));
       final bundle = jsonDecode(utf8.decode(await log.exportBundle()));
-      expect(bundle['appVersion'], '2.2.0');
-      expect(bundle['events'].single['appVersion'], '2.2.0');
+      expect(bundle['appVersion'], '2.3.0');
+      expect(bundle['events'].single['appVersion'], '2.3.0');
       expect(bundle['storage']['persistent'], isFalse);
     },
   );
@@ -203,14 +203,14 @@ void main() {
       log.record('startup.load', error: 'custom actual secret');
       log.record('startup.done', level: DiagnosticLevel.info);
       log.registerSecrets(['custom actual secret']);
-      await log.initialize(root.path, version: '2.2.0');
+      await log.initialize(root.path, version: '2.3.0');
       await log.flush();
       expect(log.available, isTrue);
       expect(log.droppedEntries, 1);
       final events = readEvents(root);
       expect(events, hasLength(2));
       expect(events.first['timestamp'], '2027-01-01T04:34:56.000Z');
-      expect(events.first['appVersion'], '2.2.0');
+      expect(events.first['appVersion'], '2.3.0');
       expect(events.first['operation'], 'startup.load');
       expect(events.first['error'], '[REDACTED]');
       expect(events.last['level'], 'info');
@@ -220,7 +220,7 @@ void main() {
   test('context admits only small operational metadata', () async {
     final root = temp();
     final log = DiagnosticsLog();
-    await log.initialize(root.path, version: '2.2.0');
+    await log.initialize(root.path, version: '2.3.0');
     log.record(
       'backend.resolve',
       error: StateError('load failed'),
@@ -267,7 +267,7 @@ void main() {
         maxFileBytes: 1024,
         maxEntryBytes: 512,
       );
-      await log.initialize(root.path, version: '2.2.0');
+      await log.initialize(root.path, version: '2.3.0');
       for (var i = 0; i < 16; i++) {
         log.record(
           'rotation.error',
@@ -307,7 +307,7 @@ void main() {
       final root = temp();
       File(path.join(root.path, 'diagnostics')).writeAsStringSync('occupied');
       final log = DiagnosticsLog();
-      await expectLater(log.initialize(root.path, version: '2.2.0'), completes);
+      await expectLater(log.initialize(root.path, version: '2.3.0'), completes);
       expect(log.available, isFalse);
       expect(log.writeFailures, 1);
       expect(
@@ -332,7 +332,7 @@ void main() {
     () async {
       final root = temp();
       final log = DiagnosticsLog();
-      await log.initialize(root.path, version: '2.2.0');
+      await log.initialize(root.path, version: '2.3.0');
       Directory(path.join(log.directoryPath!, 'events-0.jsonl')).createSync();
       log.record('file.replaced', error: StateError('test'));
       log.record('later.error', error: StateError('still available in memory'));
@@ -354,7 +354,7 @@ void main() {
     );
     Link(path.join(root.path, 'diagnostics')).createSync(outside.path);
     final log = DiagnosticsLog();
-    await log.initialize(root.path, version: '2.2.0');
+    await log.initialize(root.path, version: '2.3.0');
     log.record('blocked.symlink', error: StateError('failure'));
     await log.flush();
     expect(log.available, isFalse);
@@ -385,7 +385,7 @@ void main() {
         path.join(first.directoryPath!, 'events-0.jsonl'),
       ).writeAsStringSync('not json\n', mode: FileMode.append);
       final log = DiagnosticsLog();
-      await log.initialize(root.path, version: '2.2.0');
+      await log.initialize(root.path, version: '2.3.0');
       log.record('current.error', error: 'new problem');
       final bytes = await log.exportBundle(
         context: {
@@ -404,7 +404,7 @@ void main() {
       expect(bundle['context'], {'profileCount': 4, 'runningCount': 1});
       expect(bundle['events'], hasLength(2));
       expect(bundle['events'][0]['appVersion'], '2.1.0');
-      expect(bundle['events'][1]['appVersion'], '2.2.0');
+      expect(bundle['events'][1]['appVersion'], '2.3.0');
       expect(bundle['storage']['skippedLogLines'], 1);
       for (final secret in [
         'private-credential',
@@ -425,7 +425,7 @@ void main() {
       maxEntryBytes: 512,
       maxPendingEntries: 2,
     );
-    await log.initialize(root.path, version: '2.2.0');
+    await log.initialize(root.path, version: '2.3.0');
     for (var i = 0; i < 20; i++) {
       log.record('burst.failure', error: 'error $i');
     }
@@ -450,7 +450,7 @@ void main() {
     () async {
       final root = temp();
       final log = DiagnosticsLog();
-      await log.initialize(root.path, version: '2.2.0');
+      await log.initialize(root.path, version: '2.3.0');
       log.record(
         'format.failed',
         error: const FormatException(
@@ -483,7 +483,7 @@ void main() {
       final root = temp();
       var now = DateTime.utc(2027);
       final log = DiagnosticsLog(now: () => now);
-      await log.initialize(root.path, version: '2.2.0');
+      await log.initialize(root.path, version: '2.3.0');
       for (var i = 0; i < 7; i++) {
         log.record('poll.failed', error: StateError('cannot read'));
         now = now.add(const Duration(seconds: 4));
@@ -514,7 +514,7 @@ void main() {
         maxFileBytes: 1024,
         maxEntryBytes: 512,
       );
-      await log.initialize(root.path, version: '2.2.0');
+      await log.initialize(root.path, version: '2.3.0');
       log.record('after.cleanup', error: 'retry');
       await log.flush();
       expect(log.available, isTrue);

@@ -1,4 +1,4 @@
-# MuxWing 2.2.0 开发与构建说明
+# MuxWing 2.3.0 开发与构建说明
 
 使用已打包的应用请看[下载与安装](README.md)。
 
@@ -52,7 +52,7 @@ macOS 默认窗口宽 913 点、高 612 点，其中标题栏高 28 点，Flutte
 
 ## 发布
 
-开发分支为 `dev_2.2.0`，应用版本由 `pubspec.yaml` 中的 `version` 定义。将发布内容合入 `main` 后，在 [Publish MuxWing](https://github.com/mmddz886/MuxWing/actions/workflows/release.yml) 中点击 Run workflow，选择 `main` 并填写 `2.2.0`。也可以推送匹配的数字标签，不加 `v` 前缀。两种方式任选一种。
+开发分支为 `dev-2.3.0`，应用版本由 `pubspec.yaml` 中的 `version` 定义。将发布内容合入 `main` 后，在 [Publish MuxWing](https://github.com/mmddz886/MuxWing/actions/workflows/release.yml) 中点击 Run workflow，选择 `main` 并填写 `2.3.0`。也可以推送匹配的数字标签，不加 `v` 前缀。两种方式任选一种。
 
 两个平台都通过测试与打包后，工作流会检查 macOS 的 DMG 和 ZIP、Windows 的 EXE 和 ZIP，生成包含四项摘要的 `SHA256SUMS.txt`，再一并发布 Release。手动从 `main` 发布时会为实际构建的提交创建标签。请勿复用已发布的版本号。
 

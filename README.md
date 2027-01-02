@@ -1,7 +1,7 @@
 <p align="center">
   <img src="assets/muxwing.png" width="84" alt="MuxWing">
 </p>
-<h1 align="center">MuxWing 2.2.0</h1>
+<h1 align="center">MuxWing 2.3.0</h1>
 <p align="center">在 Codex 中使用官方订阅与多个 API，为不同项目保留独立窗口，也能在一个窗口里切换服务商。</p>
 <p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 <p align="center">

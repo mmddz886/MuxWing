@@ -1,7 +1,7 @@
 <p align="center">
   <img src="assets/muxwing.png" width="84" alt="MuxWing">
 </p>
-<h1 align="center">MuxWing 2.2.0</h1>
+<h1 align="center">MuxWing 2.3.0</h1>
 <p align="center">Use your Codex subscription and multiple APIs, keep projects in separate windows, or switch providers in one window.</p>
 <p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 <p align="center">

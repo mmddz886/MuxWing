@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -715,10 +716,22 @@ supports_websockets = false
           },
         },
       );
+      var exited = false;
+      unawaited(process.exitCode.then((_) => exited = true));
+      Json last = const {};
       for (var i = 0; i < 60; i++) {
         await Future.delayed(const Duration(milliseconds: 200));
-        final live = await native('inspect', {'pid': process.pid, 'dir': dir});
-        if (live['pid'] != process.pid || live['verified'] != true) continue;
+        last = Map<String, dynamic>.from(
+          await native('inspect', {'pid': process.pid, 'dir': dir}),
+        );
+        // Electron may use a short-lived launcher process and create the
+        // Chromium singleton window from a child process. The native side
+        // verifies that the lock belongs to this unique data directory and
+        // that its executable is Codex/ChatGPT, so the lock owner's PID is
+        // the trustworthy identity to retain here. Requiring the launcher
+        // PID made valid Windows launches fail with a false timeout.
+        final livePid = last['pid'];
+        if (last['verified'] != true || livePid is! int) continue;
         if (p != null) {
           atomic(record(id), {
             'active': p.id,
@@ -726,13 +739,19 @@ supports_websockets = false
             if (options != null) 'compactRun': overrides['MUXWING_COMPACT_RUN'],
             'revision': p.revision,
             'last': p.url,
-            'pid': process.pid,
-            'started': live['started'],
+            'pid': livePid,
+            'started': last['started'],
           });
           if (bridge != null) bridges[id] = bridge;
           bridge = null;
         }
         return;
+      }
+      if (last['occupied'] == true) {
+        throw 'Codex 进程仍在运行，但没有创建可验证的独立窗口。请关闭已有 Codex 实例，并确保 MuxWing 与 Codex 使用相同权限后重试。';
+      }
+      if (exited) {
+        throw 'Codex 启动后立即退出，无法创建独立窗口。请更新或重装 Codex 后重试。';
       }
       throw '未能验证独立窗口。请检查客户端是否支持多开，已停止本地转接。';
     } finally {

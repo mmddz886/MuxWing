@@ -9,7 +9,7 @@ import 'connection.dart';
 import 'model.dart';
 import 'windows.dart' show atomic;
 
-const appVersion = '2.2.0';
+const appVersion = '2.3.0';
 const officialRepositoryUrl = 'https://github.com/mmddz886/MuxWing';
 const releaseHistoryUrl = '$officialRepositoryUrl/releases';
 
