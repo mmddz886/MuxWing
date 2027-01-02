@@ -161,13 +161,14 @@ extension _BackupPanel on _HomeState {
     final items = displayProfiles
         .where((p) => toolSelection.contains(p.id))
         .toList();
-    final keyCount = items.where((p) => p.hasKey).length;
+    final keyCount = backupWithKeys ? items.where((p) => p.hasKey).length : 0;
     final password = await backupPassword(create: true, keyCount: keyCount);
     if (password == null) return;
     final plaintextKeys = password.isEmpty && keyCount > 0;
     final date = DateTime.now().toIso8601String().substring(0, 10);
     final target = await getSaveLocation(
-      suggestedName: 'MuxWing-$date${plaintextKeys ? "-未加密" : ""}.muxwing',
+      suggestedName:
+          'MuxWing-$date${backupWithKeys ? (plaintextKeys ? "-未加密" : "") : "-不含密钥"}.muxwing',
       acceptedTypeGroups: _types,
     );
     if (target == null) return;
@@ -177,7 +178,7 @@ extension _BackupPanel on _HomeState {
     }
     if (path.isWithin(compressionRoot!, file.path)) throw '请将备份保存到应用数据目录之外。';
     await call('checkWrite');
-    final backup = await makeBackup(items, withKeys: true);
+    final backup = await makeBackup(items, withKeys: backupWithKeys);
     final bytes = await backup.encode(
       password: password.isEmpty ? null : password,
       includePlaintextKeys: plaintextKeys,
@@ -189,7 +190,11 @@ extension _BackupPanel on _HomeState {
       if (backup.emptyGroups.isNotEmpty) '${backup.emptyGroups.length} 个空分组',
     ].join('和');
     final action = password.isEmpty ? '已导出' : '已加密导出';
-    final keys = items.isEmpty ? '' : '，包含 $keyCount 个 API Key';
+    final keys = !backupWithKeys
+        ? '，不含 API Key'
+        : items.isEmpty
+        ? ''
+        : '，包含 $keyCount 个 API Key';
     toolMessage('$action$included$keys${password.isEmpty ? "（未加密）" : ""}。');
   });
 
@@ -546,6 +551,31 @@ extension _BackupPanel on _HomeState {
               ],
             ),
           ),
+          if (items.isNotEmpty)
+            toolCard(
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        toolTitle('备份安全选项'),
+                        toolHint(
+                          backupWithKeys
+                              ? '备份会包含 API Key。建议设置备份密码，避免文件泄露。'
+                              : '备份不包含 API Key，恢复后需要重新填写每个配置的密钥。',
+                        ),
+                      ],
+                    ),
+                  ),
+                  compactSwitch(
+                    backupWithKeys,
+                    (value) => update(() => backupWithKeys = value),
+                  ),
+                ],
+              ),
+            ),
         ] else ...[
           Row(
             children: [

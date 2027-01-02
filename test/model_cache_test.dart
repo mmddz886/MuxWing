@@ -174,6 +174,29 @@ void main() {
     expect(cache.hasSelection(p), isFalse);
   });
 
+  test('模型刷新时间随模型列表缓存保存，勾选变化不会改写刷新时间', () async {
+    site.listen((req) async {
+      await req.drain<void>();
+      if (req.uri.path == '/models') {
+        req.response.statusCode = 404;
+      } else {
+        req.response.write(
+          jsonEncode({
+            'data': ['one', 'two'],
+          }),
+        );
+      }
+      await req.response.close();
+    });
+    final refreshed = await cache.refresh(p, key, ConnectionCheck());
+    final stamp = cache.refreshedAt(p);
+    expect(stamp, isNotNull);
+    expect(refreshed.selected, isEmpty);
+    cache.save(p, key, ModelList(refreshed.ids, refreshed.v1, {'one'}));
+    expect(cache.refreshedAt(p), stamp);
+    expect(cache.read(p, key)?.selected, {'one'});
+  });
+
   test('独立窗口从磁盘恢复勾选，原默认模型未选中时使用已选模型', () {
     cache.save(
       p,

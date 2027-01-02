@@ -122,20 +122,34 @@ class ModelCache {
 
   SiteModels? selection(Profile p, String key) => read(p, key)?.picked;
 
-  void save(Profile p, String key, ModelList models) {
+  void save(Profile p, String key, ModelList models, {DateTime? refreshedAt}) {
     final file = _file(p);
     file.parent.createSync(recursive: true);
     if (FileSystemEntity.isLinkSync(file.parent.path) ||
         FileSystemEntity.isLinkSync(file.path)) {
       throw '无法安全保存模型选择。';
     }
+    final old = _data(p);
+    final previous = old?['refreshedAt'];
+    final stamp =
+        refreshedAt?.toUtc().toIso8601String() ??
+        (old?['revision'] == p.revision && previous is String
+            ? previous
+            : null);
     atomic(file, {
       'revision': p.revision,
       'v1': models.v1,
       'ids': models.ids,
       'selected': models.selected.toList(),
       'tag': _tag(p, key, models),
+      if (stamp is String) 'refreshedAt': stamp,
     });
+  }
+
+  DateTime? refreshedAt(Profile p) {
+    final value = _data(p)?['refreshedAt'];
+    if (value is! String) return null;
+    return DateTime.tryParse(value)?.toUtc();
   }
 
   Future<ModelList> refresh(
@@ -152,7 +166,7 @@ class ModelCache {
         check.resolvedBase == '${p.url}/v1',
         read(p, key)?.selected ?? const {},
       );
-      save(p, key, next);
+      save(p, key, next, refreshedAt: DateTime.now());
       return next;
     } catch (_) {
       if (check.accessDenied) discard(p);

@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:convert';
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:file_selector_platform_interface/file_selector_platform_interface.dart';
@@ -52,6 +53,66 @@ void setup(WidgetTester t) {
 }
 
 void main() {
+  testWidgets('关闭包含密钥后直接导出，备份不读取也不保存 API Key', (t) async {
+    setup(t);
+    final root = tempRoot();
+    final target = File('${tempRoot()}/without-keys.muxwing');
+    final picker = Pick(target.path);
+    final old = FileSelectorPlatform.instance;
+    FileSelectorPlatform.instance = picker;
+    addTearDown(() => FileSelectorPlatform.instance = old);
+    const key = 'must-not-be-read';
+    var resolves = 0;
+    final profile = {...sample('安全配置').toJson(), 'keyID': uuid()};
+    await t.pumpWidget(
+      MuxWing((m, a) async {
+        if (m == 'load') {
+          return {
+            'compressionRoot': root,
+            'profiles': [profile],
+          };
+        }
+        if (m == 'poll') return {};
+        if (m == 'desktopAvailable') return true;
+        if (m == 'resolve') {
+          resolves++;
+          return key;
+        }
+        return null;
+      }, fixedStage: true),
+    );
+    await t.pumpAndSettle();
+    await openSettingsTool(t, '备份与恢复');
+    await t.tap(find.byType(CupertinoSwitch));
+    await t.pumpAndSettle();
+    expect(find.textContaining('恢复后需要重新填写'), findsOneWidget);
+    await t.tap(find.text('导出所选配置'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 400));
+    expect(find.text('不加密导出'), findsOneWidget);
+    await t.runAsync(() async {
+      await t.tap(find.text('不加密导出'));
+      final timer = Stopwatch()..start();
+      while (!target.existsSync() &&
+          timer.elapsed < const Duration(seconds: 30)) {
+        await t.pump();
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(picker.saves, 1);
+      expect(resolves, 0);
+      final text = utf8.decode(target.readAsBytesSync());
+      expect(text, isNot(contains(key)));
+      final backup = await ProfileBackup.decode(
+        ProfileBackup.envelope(utf8.encode(text)),
+      );
+      expect(backup.rows.single.key, isNull);
+      expect(backup.rows.single.profile.name, '安全配置');
+    });
+    await t.pumpAndSettle();
+    expect(find.textContaining('不含 API Key'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+  });
+
   testWidgets('填写密码后必须通过校验，只加密备份选中配置已有的密钥', (t) async {
     setup(t);
     final root = tempRoot();

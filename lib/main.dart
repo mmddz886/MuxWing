@@ -349,6 +349,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   ProfileBackup? incoming;
   bool fromRestorePoint = false;
   bool restoreEmptyGroups = false;
+  bool backupWithKeys = true;
   String toolNote = '';
   bool toolFailed = false;
   final speedResults = <String, SpeedResult>{};
@@ -817,6 +818,7 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     toolNote = '';
     toolFailed = false;
     restoreEmptyGroups = false;
+    backupWithKeys = true;
     scanning = false;
     modelProbe?.stop();
     modelProbe = null;
@@ -1476,12 +1478,108 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
                     child: button('打开', () => open(p), link: true),
                   ),
                 ),
+              PopupMenuButton<String>(
+                tooltip: '配置快捷操作',
+                padding: EdgeInsets.zero,
+                iconSize: 18,
+                constraints: const BoxConstraints(minWidth: 34, minHeight: 34),
+                onSelected: (action) => profileQuickAction(p, action),
+                itemBuilder: (context) => [
+                  const PopupMenuItem(
+                    value: 'edit',
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(Icons.edit_outlined),
+                      title: Text('编辑配置'),
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'models',
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(Icons.refresh_rounded),
+                      title: Text('刷新模型列表'),
+                    ),
+                  ),
+                  const PopupMenuItem(
+                    value: 'copy',
+                    child: ListTile(
+                      dense: true,
+                      leading: Icon(Icons.copy_outlined),
+                      title: Text('复制配置（不含密钥）'),
+                    ),
+                  ),
+                  if (running)
+                    const PopupMenuItem(
+                      value: 'restart',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.restart_alt_rounded),
+                        title: Text('重启此配置'),
+                      ),
+                    ),
+                  if (running)
+                    const PopupMenuItem(
+                      value: 'quit',
+                      child: ListTile(
+                        dense: true,
+                        leading: Icon(Icons.close_rounded),
+                        title: Text('退出此窗口'),
+                      ),
+                    ),
+                ],
+              ),
               const SizedBox(width: 8),
             ],
           ],
         ),
       ),
     );
+  }
+
+  Future<void> profileQuickAction(Profile p, String action) async {
+    switch (action) {
+      case 'edit':
+        await edit(p);
+        return;
+      case 'copy':
+        await copyProfile(p);
+        return;
+      case 'models':
+        await showModels(p, loadMissing: false);
+        if (panel == Panel.models && base.id == p.id && !closing) {
+          await _readModels(p, refresh: true);
+        }
+        return;
+      case 'restart':
+      case 'quit':
+        final id = p.id;
+        final current = info(id);
+        final pid = current['pid'];
+        if (pid is! int) {
+          if (action == 'restart') await open(p);
+          return;
+        }
+        final detail =
+            '${await taskNotice(id)}${action == 'restart' ? '将退出当前窗口，再按「${p.name}」配置重新启动。' : '将退出「${p.name}」窗口。'}';
+        final approved = await confirm(
+          action == 'restart' ? '重启「${p.name}」？' : '退出「${p.name}」？',
+          detail,
+          action == 'restart' ? '重启' : '退出窗口',
+          danger: action == 'quit',
+        );
+        if (!approved || !mounted || info(id)['pid'] != pid) return;
+        await perform(action == 'restart' ? '正在重启窗口…' : '正在退出窗口…', () async {
+          await call('quit', {'id': id, 'pid': pid});
+          await refresh();
+        });
+        if (action == 'restart' &&
+            mounted &&
+            busy.isEmpty &&
+            info(id)['pid'] == null) {
+          await open(p);
+        }
+    }
   }
 
   Future<void> reorderProfiles(

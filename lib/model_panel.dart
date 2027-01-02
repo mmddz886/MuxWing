@@ -138,6 +138,10 @@ extension _ModelPanel on _HomeState {
     final matches = modelFilter.isEmpty
         ? ids
         : ids.where((id) => id.toLowerCase().contains(modelFilter)).toList();
+    final refreshedAt = preview ? null : modelCache?.refreshedAt(p);
+    final refreshedLabel = refreshedAt == null
+        ? null
+        : '上次刷新：${refreshedAt.toLocal().toString().substring(0, 16)}';
     final all = matches.isNotEmpty && matches.every(selected.contains);
     final running = occupied(p.id) || info(sharedWindow)['pid'] != null;
     return Column(
@@ -186,6 +190,11 @@ extension _ModelPanel on _HomeState {
                 '独立窗口和聚合订阅仅显示已选模型。${running ? '重开窗口后生效。' : '勾选后自动保存。'}',
                 style: small.copyWith(color: muted, height: 1.5),
               ),
+              if (refreshedLabel != null)
+                Text(
+                  refreshedLabel,
+                  style: small.copyWith(color: muted, height: 1.5),
+                ),
               if (list != null && organizer[p.id].wanted.isNotEmpty)
                 Align(
                   alignment: Alignment.centerLeft,

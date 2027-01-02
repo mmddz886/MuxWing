@@ -85,6 +85,22 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
+  testWidgets('配置快捷菜单提供编辑、刷新和无密钥复制操作', (tester) async {
+    await launch(tester);
+    final menus = find.byTooltip('配置快捷操作');
+    expect(menus, findsNWidgets(profiles.length));
+    await tester.tap(menus.first);
+    await tester.pumpAndSettle();
+    expect(find.text('编辑配置'), findsOneWidget);
+    expect(find.text('刷新模型列表'), findsOneWidget);
+    expect(find.text('复制配置（不含密钥）'), findsOneWidget);
+    expect(find.text('重启此配置'), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
+  });
+
   testWidgets('从主页模型行进入对应配置，返回 API 设置并同步取消的模型', (tester) async {
     cache(profiles.first, {'shared-model'});
     await launch(tester);
